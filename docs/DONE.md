@@ -15,6 +15,27 @@ When an item with a write-up ships, its write-up moves here from
 `docs/BACKLOG.md` in the same PR, under a heading with the PR number:
 `### <title> (#NN)`. Items with no write-up just leave the board.
 
+### Text spills out of small boxes on the iPad (#81)
+Shipped Dec 2026. The owner saw labels running out of their boxes on the
+iPad and never on the laptop: "Today / Yesterday / Another day" when
+recording a payment, the date fields, "and other places". A sweep of 24
+owner screens and sheets in WebKit, at three iPad sizes and a phone, found
+one cause behind every case it could reproduce: a segmented control's
+segments started at zero width (`flex-1`), and under touch
+`TOUCH_TARGET`'s 44px min-width replaced the "never narrower than the text"
+floor, so "Another day" was squeezed to 71px around a 78px label. A mouse
+never saw it because the 44px is touch-only. Segments now start at their
+label's width and share out what is left (`SegmentedControl.tsx`).
+
+Date fields got the standard iOS Safari fix in `globals.css`: no native
+appearance, no minimum width of their own, the date left-aligned. iOS
+draws a date field as its own pill that ignores `w-full`; desktop WebKit
+does not, so the sweep could not reproduce it, and the check is the
+owner's own iPad. `touch-targets.test.ts` now also fails on any button
+whose label is wider than the button, and visits the move-out sheet with
+"Another day" chosen. That visit found the sheet's "how?" link at 30×16,
+now a 44px target.
+
 ### Insights: rent counts to the month it was for (#80)
 Shipped Dec 2026. Reverses a choice made when Insights was built: rent used
 to count in the month it arrived ("this chart answers what came in"). With

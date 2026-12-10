@@ -62,6 +62,31 @@ async function smallTargets(page: Page): Promise<string[]> {
   }, MIN);
 }
 
+/**
+ * Every button whose label is wider than the button, described. Under touch,
+ * TOUCH_TARGET's 44px min-width replaces a flex item's "no narrower than its
+ * text" floor, so a segment that starts at zero (`flex-1`) could be squeezed
+ * below its label: "Another day" spilled out of its button on the iPad and
+ * never on a laptop (Dec 2026). Desktop Chromium measures it, even where it
+ * draws it differently from Safari.
+ */
+async function spillingLabels(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("button, [role=button], [role=tab]"))) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      const style = getComputedStyle(el);
+      if (style.overflowX === "auto" || style.overflowX === "scroll" || style.textOverflow === "ellipsis") continue;
+      if (el.scrollWidth > el.clientWidth + 1) {
+        const name = (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+        out.push(`"${name}" label ${el.scrollWidth}px in a ${el.clientWidth}px button`);
+      }
+    }
+    return out;
+  });
+}
+
 for (const device of [
   { name: "an iPad in portrait", viewport: { width: 768, height: 1024 } },
   { name: "an iPad in landscape", viewport: { width: 1024, height: 768 } },
@@ -102,6 +127,7 @@ for (const device of [
       const failures: string[] = [];
       const check = async (label: string) => {
         for (const f of await smallTargets(page)) failures.push(`${label}: ${f}`);
+        for (const f of await spillingLabels(page)) failures.push(`${label}: ${f}`);
       };
 
       for (const path of ["/dashboard", "/sites", `/sites/${siteId}`, "/tenants", "/tenants/new", "/payments", "/pending", "/account", "/insights"]) {
@@ -117,6 +143,7 @@ for (const device of [
 
       await page.goto("/payments");
       await page.getByRole("button", { name: "Record", exact: true }).first().tap();
+      await page.getByRole("button", { name: "Another day", exact: true }).tap();
       await check("/payments, recording");
 
       await page.goto("/pending");
@@ -138,6 +165,10 @@ for (const device of [
       await page.getByRole("button", { name: /payments/i }).first().tap();
       await page.waitForLoadState("networkidle");
       await check("tenant, ledger open");
+      await page.getByRole("button", { name: "Move out", exact: true }).first().tap();
+      await page.getByRole("button", { name: "Another day", exact: true }).tap();
+      await check("tenant, moving out");
+      await page.keyboard.press("Escape");
 
       // The tenant's side, in a clean session.
       await page.context().clearCookies();
