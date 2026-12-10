@@ -8,7 +8,6 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/labstack/echo/v4"
-	"github.com/lib/pq"
 	appMiddleware "github.com/winnow/hostel/internal/middleware"
 )
 
@@ -33,7 +32,7 @@ type RevenuePoint struct {
 	// differ only for the month under way.
 	ExpectedPaise  int64 `json:"expected_paise"`
 	DuePaise       int64 `json:"due_paise"`
-	CollectedPaise int64 `json:"collected_paise"` // rent collected: moneyMonth.rentCollected
+	CollectedPaise int64 `json:"collected_paise"` // rent paid toward this month's rent, whenever it came (rentmonths.go)
 	NetInPaise     int64 `json:"net_in_paise"`    // all money in, less refunds: moneyMonth.netIn
 	// WaivedPaise is rent the owner waived off this month (waivers.go), already
 	// taken out of ExpectedPaise.
@@ -64,7 +63,9 @@ type RoomInsight struct {
 	// OccupiedNow is beds taken today, counted the dashboard's way (an open
 	// stay in a bed of this room), so the rooms add up to its "full today".
 	// The owner reads a room as "7 of 9", not as 168 empty bed-nights.
-	OccupiedNow    int   `json:"occupied_now"`
+	OccupiedNow int `json:"occupied_now"`
+	// CollectedPaise is rent paid toward the window's months, counted to the
+	// room they were in when each month's rent fell due (rentLedger.paidByRoom).
 	CollectedPaise int64 `json:"collected_paise"`
 }
 
@@ -90,11 +91,6 @@ type insightStay struct {
 	// Moves is every move to another bed (migration 014), oldest first. RoomID
 	// is the room they are in now; roomSpans says which room each night was.
 	Moves []roomMove `db:"-"`
-}
-
-type roomPaid struct {
-	RoomID int64 `db:"room_id"`
-	Amount int64 `db:"amount"`
 }
 
 type insightRoom struct {
@@ -210,11 +206,11 @@ func expectedCycles(s insightStay, lastDay, today time.Time) int {
 // read ₹10,000 for a building whose month brings in ten times that (owner,
 // Nov 2026): most rent days were still to come.
 //
-// Collected comes from the payments table keyed by calendar month, so a tenant
-// paying three months of arrears in one go shows the whole payment in the month
-// they actually paid. That is deliberate: this chart answers "what came in",
-// and the gap against expected is the point of drawing them together.
-func computeRevenueSeries(stays []insightStay, money map[string]moneyMonth, today time.Time, months int) []RevenuePoint {
+// Collected is rent paid toward the month's own rent, whenever it arrived
+// (rentmonths.go): November's rent paid on 2 December fills November, and an
+// advance waits for the month it is for. Money by the day it arrived is the
+// All money view, from `money`.
+func computeRevenueSeries(stays []insightStay, paid map[string]int64, money map[string]moneyMonth, today time.Time, months int) []RevenuePoint {
 	windows := monthWindows(today, months)
 	points := make([]RevenuePoint, 0, len(windows))
 
@@ -249,7 +245,7 @@ func computeRevenueSeries(stays []insightStay, money map[string]moneyMonth, toda
 			Label:          start.Format("Jan 06"),
 			ExpectedPaise:  expected,
 			DuePaise:       due,
-			CollectedPaise: m.rentCollected(),
+			CollectedPaise: paid[key],
 			NetInPaise:     m.netIn(),
 			moneyMonth:     m,
 		})
@@ -306,7 +302,7 @@ func computeOccupancySeries(stays []insightStay, totalBeds int, today time.Time,
 }
 
 // computeRoomInsights scores each room over one window: how much of its
-// capacity was slept in, and how much money came in against it, beside how
+// capacity was slept in, and how much of its months' rent was paid, beside how
 // many of its beds are taken today.
 //
 // Rooms with no beds are kept rather than dropped. A room someone set up and
@@ -366,44 +362,6 @@ func computeRoomInsights(
 	return out
 }
 
-// computePaidShare is how much of the rent billed in [from, today] has been
-// paid, stay by stay: each stay's rent credit pays its oldest rent first, and
-// what is left over counts toward the window, up to what the window billed it.
-//
-// Collected against billed, pooled across tenants, let one tenant's advance
-// make up for another's debt: "99% collected" sat beside ₹6,000 still owed
-// (owner, Oct 2026). Here an advance covers only its own tenant's later
-// months, so the share agrees with what is owed.
-//
-// rentPaid is each stay's rent credit to date: approved rent payments, plus
-// rent its deposit paid off at settlement, less rent handed back
-// (settlementFlow.rentDelta), the same rules as rent collected.
-func computePaidShare(stays []insightStay, rentPaid map[int64]int64, from, today time.Time) (billed, paid int64) {
-	before := from.AddDate(0, 0, -1)
-	for _, s := range stays {
-		sched := s.Schedule
-		if len(sched) == 0 {
-			sched = flatSchedule(s.StartDate, s.RentAmount)
-		}
-		done, upTo := billedCycles(s, before), billedCycles(s, today)
-		if upTo <= done {
-			continue
-		}
-		owedBefore := sched.billed(s.StartDate, s.RentCycle, 0, done)
-		inWindow := sched.billed(s.StartDate, s.RentCycle, done, upTo)
-		toward := rentPaid[s.StayID] - owedBefore
-		if toward < 0 {
-			toward = 0
-		}
-		if toward > inWindow {
-			toward = inWindow
-		}
-		billed += inWindow
-		paid += toward
-	}
-	return billed, paid
-}
-
 // ── Handler ──────────────────────────────────────────────────────────────────
 
 // InsightsResponse is all three views in one payload.
@@ -418,11 +376,16 @@ type InsightsResponse struct {
 	Revenue   []RevenuePoint   `json:"revenue"`
 	Occupancy []OccupancyPoint `json:"occupancy"`
 	Rooms     []RoomInsight    `json:"rooms"`
-	// RentBilledPaise is the rent billed in the window, and RentPaidPaise how
-	// much of it has been paid by today, counted stay by stay
-	// (computePaidShare). The page shows the second as a % of the first.
+	// RentBilledPaise is the rent billed in the window by today, and
+	// RentPaidPaise how much of it has been paid, counted stay by stay
+	// (rentLedger.paidShare). The page shows the second as a % of the first.
 	RentBilledPaise int64 `json:"rent_billed_paise"`
 	RentPaidPaise   int64 `json:"rent_paid_paise"`
+	// AheadPaise is rent already paid for months after this one, through
+	// AheadUntil ("2027-01"). It belongs to no row yet, so the month under
+	// way says it in a line of its own.
+	AheadPaise int64  `json:"ahead_paise"`
+	AheadUntil string `json:"ahead_until,omitempty"`
 	// DepositsHeldPaise is deposit money held right now, not over the window:
 	// it is owed back at move-out, so it is the one figure on the page that
 	// is not the owner's to spend.
@@ -451,56 +414,13 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 	windows := monthWindows(today, months)
 	from, to := windows[0][0], windows[len(windows)-1][1]
 
-	// Every stay the owner has ever had, ended ones included — this is history,
-	// not a current-state view. LEFT JOIN because a bed-less stay still bills.
-	var stays []insightStay
-	err := h.db.Select(&stays, `
-		SELECT s.id AS stay_id, COALESCE(r.id, 0) AS room_id,
-		       s.rent_amount, s.rent_cycle, s.start_date, s.end_date,
-		       s.expected_end_date, s.bed_id IS NULL AS booking
-		FROM stays s
-		JOIN tenants t   ON t.id = s.tenant_id
-		LEFT JOIN beds b ON b.id = s.bed_id
-		LEFT JOIN rooms r ON r.id = b.room_id
-		WHERE t.owner_id = $1
-	`, ownerID)
+	// Every stay the owner has ever had, ticked off oldest month first
+	// (rentmonths.go). This is history, not a current-state view.
+	ledger, err := loadRentLedger(h.db, ownerID, today)
 	if err != nil {
-		return serverError(c, err, "failed to load stays for insights")
+		return serverError(c, err, "failed to load rent by month for insights")
 	}
-	stayIDs := make([]int64, len(stays))
-	for i := range stays {
-		stayIDs[i] = stays[i].StayID
-	}
-	schedules, err := rentSchedules(h.db, stayIDs)
-	if err != nil {
-		return serverError(c, err, "failed to load rent schedules for insights")
-	}
-	for i := range stays {
-		stays[i].Schedule = schedules[stays[i].StayID]
-	}
-	var moves []struct {
-		StayID   int64     `db:"stay_id"`
-		On       time.Time `db:"moved_on"`
-		FromRoom int64     `db:"from_room"`
-	}
-	if err := h.db.Select(&moves, `
-		SELECT m.stay_id, m.moved_on, COALESCE(b.room_id, 0) AS from_room
-		FROM stay_moves m
-		LEFT JOIN beds b ON b.id = m.from_bed_id
-		WHERE m.stay_id = ANY($1)
-		ORDER BY m.stay_id, m.moved_on, m.id
-	`, pq.Array(stayIDs)); err != nil {
-		return serverError(c, err, "failed to load moves for insights")
-	}
-	stayIndex := make(map[int64]int, len(stays))
-	for i := range stays {
-		stayIndex[stays[i].StayID] = i
-	}
-	for _, m := range moves {
-		if i, ok := stayIndex[m.StayID]; ok {
-			stays[i].Moves = append(stays[i].Moves, roomMove{On: m.On, FromRoom: m.FromRoom})
-		}
-	}
+	stays := ledger.Stays
 
 	money, err := loadMoneyByMonth(h.db, ownerID, from, to)
 	if err != nil {
@@ -539,107 +459,14 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 		return serverError(c, err, "failed to load rooms for insights")
 	}
 
-	var perRoom []roomPaid
-	err = h.db.Select(&perRoom, `
-		SELECT COALESCE(r.id, 0) AS room_id,
-		       COALESCE(SUM(p.amount), 0) AS amount
-		FROM payments p
-		JOIN stays s     ON s.id = p.stay_id
-		JOIN tenants t   ON t.id = s.tenant_id
-		-- The bed they were in on the day they paid: the one the next move
-		-- left, or the bed they are in now if they have not moved since.
-		LEFT JOIN beds b ON b.id = COALESCE(
-		    (SELECT m.from_bed_id FROM stay_moves m
-		     WHERE m.stay_id = s.id AND m.moved_on > p.payment_date
-		     ORDER BY m.moved_on, m.id LIMIT 1),
-		    s.bed_id)
-		LEFT JOIN rooms r ON r.id = b.room_id
-		WHERE t.owner_id = $1
-		  AND p.is_approved = true
-		  AND p.kind = 'rent'
-		  AND p.payment_date >= $2
-		  AND p.payment_date <  $3
-		GROUP BY 1
-	`, ownerID, from.Format("2006-01-02"), to.Format("2006-01-02"))
-	if err != nil {
-		return serverError(c, err, "failed to load per-room payments")
-	}
-	collectedByRoom := make(map[int64]int64, len(perRoom))
-	for _, r := range perRoom {
-		collectedByRoom[r.RoomID] = r.Amount
-	}
-	// Rent a deposit paid off at move-out is rent collected in that room too,
-	// the same as on the monthly series.
-	flows, err := loadSettlementFlows(h.db, ownerID, from, to)
-	if err != nil {
-		return serverError(c, err, "failed to load settlements for insights")
-	}
-	for _, f := range flows {
-		collectedByRoom[f.RoomID] += f.rentDelta()
-	}
-
-	// Every stay's rent credit to date, for the paid share.
-	var credits []struct {
-		StayID int64 `db:"stay_id"`
-		Amount int64 `db:"amount"`
-	}
-	err = h.db.Select(&credits, `
-		SELECT s.id AS stay_id,
-		       COALESCE((SELECT SUM(p.amount) FROM payments p
-		                 WHERE p.stay_id = s.id AND p.is_approved = true AND p.kind = 'rent'), 0) AS amount
-		FROM stays s
-		JOIN tenants t ON t.id = s.tenant_id
-		WHERE t.owner_id = $1
-	`, ownerID)
-	if err != nil {
-		return serverError(c, err, "failed to load rent paid per stay")
-	}
-	rentPaid := make(map[int64]int64, len(credits))
-	for _, r := range credits {
-		rentPaid[r.StayID] = r.Amount
-	}
-	var settled []struct {
-		StayID int64 `db:"stay_id"`
-		settlementFlow
-	}
-	err = h.db.Select(&settled, `
-		SELECT st.stay_id, '' AS month, 0 AS room_id,
-		       st.deposit_paise, st.dues_paise, st.advance_returned_paise, st.refund_paise
-		FROM settlements st
-		JOIN stays s   ON s.id = st.stay_id
-		JOIN tenants t ON t.id = s.tenant_id
-		WHERE t.owner_id = $1
-	`, ownerID)
-	if err != nil {
-		return serverError(c, err, "failed to load settlements for the paid share")
-	}
-	for _, st := range settled {
-		rentPaid[st.StayID] += st.rentDelta()
-	}
-	// Rent waived (waivers.go) is covered rent for the share: money the owner
-	// chose not to take must not read as unpaid. computePaidShare caps
-	// what counts at what was billed.
-	var waived []struct {
-		StayID int64 `db:"stay_id"`
-		Amount int64 `db:"amount"`
-	}
-	err = h.db.Select(&waived, `
-		SELECT wv.stay_id, SUM(wv.amount) AS amount
-		FROM rent_waivers wv JOIN stays s ON s.id = wv.stay_id JOIN tenants t ON t.id = s.tenant_id
-		WHERE t.owner_id = $1
-		GROUP BY wv.stay_id
-	`, ownerID)
-	if err != nil {
-		return serverError(c, err, "failed to load waivers")
-	}
-	for _, w := range waived {
-		rentPaid[w.StayID] += w.Amount
-	}
-	rentBilled, rentBilledPaid := computePaidShare(stays, rentPaid, from, today)
+	// The % on the tile: rent billed in the window by today, and how much of
+	// it is paid, stay by stay.
+	rentBilled, rentBilledPaid := ledger.paidShare(from, today)
+	ahead, aheadUntil := ledger.beyond(today.Format("2006-01"))
 
 	// A month's expected rent is less what was waived off that month, the
 	// same figure as the dashboard's "expected this month".
-	revenue := computeRevenueSeries(stays, money, today, months)
+	revenue := computeRevenueSeries(stays, ledger.paidFor(), money, today, months)
 	waivedByMonth, err := loadWaivedByMonth(h.db, ownerID, from, to)
 	if err != nil {
 		return serverError(c, err, "failed to load waivers")
@@ -656,10 +483,12 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 		ToDate:    to.AddDate(0, 0, -1).Format("2006-01-02"),
 		Revenue:   revenue,
 		Occupancy: computeOccupancySeries(stays, totalBeds, today, months),
-		Rooms:     computeRoomInsights(rooms, stays, collectedByRoom, from, to),
+		Rooms:     computeRoomInsights(rooms, stays, ledger.paidByRoom(from, to), from, to),
 
 		RentBilledPaise:   rentBilled,
 		RentPaidPaise:     rentBilledPaid,
+		AheadPaise:        ahead,
+		AheadUntil:        aheadUntil,
 		DepositsHeldPaise: depositsHeld,
 	})
 }
@@ -676,9 +505,13 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 //	advance_returned    rent paid ahead, handed back; comes off rent collected
 //	let_go              rent the owner waived off this month; no money moved
 type MoneyEntry struct {
-	Date        string  `json:"date"`
-	Kind        string  `json:"kind"`
-	AmountPaise int64   `json:"amount_paise"`
+	Date        string `json:"date"`
+	Kind        string `json:"kind"`
+	AmountPaise int64  `json:"amount_paise"`
+	// OfPaise is the whole payment when this line is only part of it: a
+	// ₹10,000 payment that cleared November and paid December is a ₹5,000
+	// line in each month's rent.
+	OfPaise     int64   `json:"of_paise,omitempty"`
 	PaymentType *string `json:"payment_type,omitempty"` // cash | online: payments, and refunds since migration 013
 	StayID      int64   `json:"stay_id"`
 	TenantID    int64   `json:"tenant_id"`
@@ -688,11 +521,16 @@ type MoneyEntry struct {
 }
 
 type MonthDetail struct {
-	Month    string       `json:"month"`
-	Label    string       `json:"label"`
-	FromDate string       `json:"from_date"`
-	ToDate   string       `json:"to_date"`
-	Entries  []MoneyEntry `json:"entries"`
+	Month    string `json:"month"`
+	Label    string `json:"label"`
+	FromDate string `json:"from_date"`
+	ToDate   string `json:"to_date"`
+	// Entries is the month's money by the day it arrived: the All money view.
+	Entries []MoneyEntry `json:"entries"`
+	// RentEntries is what paid this month's rent, whenever it arrived
+	// (rentmonths.go), and what was waived off it: the Rent view. Its lines
+	// add up to the month's Collected.
+	RentEntries []MoneyEntry `json:"rent_entries"`
 }
 
 type moneyEntryRow struct {
@@ -822,14 +660,20 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 		return serverError(c, err, "failed to load the month's waivers")
 	}
 
-	entries := make([]MoneyEntry, 0, len(payments)+len(settled)+len(waived))
+	ledger, err := loadRentLedger(h.db, ownerID, today)
+	if err != nil {
+		return serverError(c, err, "failed to load the month's rent")
+	}
+	rentEntries := ledger.monthEntries(start.Format("2006-01"))
 	for _, w := range waived {
-		entries = append(entries, MoneyEntry{
+		rentEntries = append(rentEntries, MoneyEntry{
 			Date: w.Date.Format("2006-01-02"), Kind: w.Kind, AmountPaise: w.AmountPaise,
 			StayID: w.StayID, TenantID: w.TenantID, TenantName: w.TenantName,
 			RoomName: w.RoomName, BedName: w.BedName,
 		})
 	}
+
+	entries := make([]MoneyEntry, 0, len(payments)+len(settled))
 	for _, p := range payments {
 		entries = append(entries, MoneyEntry{
 			Date: p.Date.Format("2006-01-02"), Kind: p.Kind, AmountPaise: p.AmountPaise,
@@ -841,18 +685,24 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 		entries = append(entries, settlementEntries(s)...)
 	}
 	// Newest first, the order a bank statement is read back against.
+	newestFirst(entries)
+	newestFirst(rentEntries)
+
+	return c.JSON(http.StatusOK, MonthDetail{
+		Month:       start.Format("2006-01"),
+		Label:       start.Format("Jan 2006"),
+		FromDate:    from,
+		ToDate:      end.AddDate(0, 0, -1).Format("2006-01-02"),
+		Entries:     entries,
+		RentEntries: rentEntries,
+	})
+}
+
+func newestFirst(entries []MoneyEntry) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].Date != entries[j].Date {
 			return entries[i].Date > entries[j].Date
 		}
 		return entries[i].TenantName < entries[j].TenantName
-	})
-
-	return c.JSON(http.StatusOK, MonthDetail{
-		Month:    start.Format("2006-01"),
-		Label:    start.Format("Jan 2006"),
-		FromDate: from,
-		ToDate:   end.AddDate(0, 0, -1).Format("2006-01-02"),
-		Entries:  entries,
 	})
 }

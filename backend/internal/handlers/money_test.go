@@ -61,10 +61,6 @@ func TestMoneyMonth_RentAndMoneyAreDifferentQuestions(t *testing.T) {
 	if oct.AdvanceReturned != 550000 {
 		t.Errorf("advance returned = %d, want 550000", oct.AdvanceReturned)
 	}
-	// Rent: ₹70,500 paid + ₹2,000 from a deposit − ₹5,500 given back = ₹67,000.
-	if got := oct.rentCollected(); got != 6700000 {
-		t.Errorf("rent collected = %d, want 6700000", got)
-	}
 	// Money: ₹70,500 + ₹4,000 in − ₹9,000 out = ₹65,500. The deposit applied
 	// to rent moved no money, so it is not in here.
 	if got := oct.netIn(); got != 6550000 {
@@ -128,7 +124,9 @@ func TestRevenueSeries_CarriesBothQuestions(t *testing.T) {
 	money := map[string]moneyMonth{"2026-10": {RentPaid: 7050000, DepositsIn: 400000}}
 	addSettlementFlows(money, []settlementFlow{flowShort, flowCharged, flowAhead})
 
-	points := computeRevenueSeries(nil, money, today, 2)
+	// Rent paid toward October comes from the rent ledger (rentmonths.go);
+	// the money parts from the month's money.
+	points := computeRevenueSeries(nil, map[string]int64{"2026-10": 6700000}, money, today, 2)
 	sep, oct := points[0], points[1]
 	if sep.CollectedPaise != 0 || sep.NetInPaise != 0 {
 		t.Errorf("September = %+v, want zeros: a month with no money is not missing, it is zero", sep)

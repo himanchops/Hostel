@@ -15,6 +15,20 @@ When an item with a write-up ships, its write-up moves here from
 `docs/BACKLOG.md` in the same PR, under a heading with the PR number:
 `### <title> (#NN)`. Items with no write-up just leave the board.
 
+### Insights: rent counts to the month it was for (#80)
+Shipped Dec 2026. Reverses a choice made when Insights was built: rent used
+to count in the month it arrived ("this chart answers what came in"). With
+late rent and advances that read wrong both ways: November's rent paid on
+2 December left November at 85% for good although nobody owed anything, and
+December read over 100%. Three ways were mocked for the owner on six
+awkward tenants: keep it as it was and tag late lines; count the rows by
+the month rent was for but leave the lists by arrival (cheaper, but a row
+and its own list would not add up); or count both rows and lists by the
+month rent was for. He chose the last, both on Insights and on the
+dashboard, and asked that the dashboard still show money that came in for
+other months, which it does in a green line each. Money by the day it
+arrived lives on in All money, unchanged.
+
 ### Deleted tenants' photos and IDs stay in the bucket (#68)
 Shipped 30 Oct 2026. Deleting a tenant, or rejecting a registration, now
 deletes their photo, ID scans and payment proofs from R2 once the rows are

@@ -43,10 +43,16 @@ type RevenueSummary struct {
 	// ExpectedThisMonth is the month's whole rent, rent days still to come
 	// included; DueThisMonth the part due by today. Insights' row for this
 	// month is the same pair.
-	ExpectedThisMonth  int64 `json:"expected_this_month"`
-	DueThisMonth       int64 `json:"due_this_month"`
+	ExpectedThisMonth int64 `json:"expected_this_month"`
+	DueThisMonth      int64 `json:"due_this_month"`
+	// CollectedThisMonth is rent paid toward this month's rent, whenever it
+	// came (rentmonths.go): Insights' row for this month.
 	CollectedThisMonth int64 `json:"collected_this_month"`
-	OverdueAmount      int64 `json:"overdue_amount"`
+	// OtherMonths is rent that came in this month for other months: late rent
+	// for earlier ones and rent paid ahead. The tile says it in a line each,
+	// so the money that came in is all accounted for (owner, Dec 2026).
+	OtherMonths   otherMonths `json:"other_months"`
+	OverdueAmount int64       `json:"overdue_amount"`
 	// StaysOpen is everyone billed now (open stays, bookings included), and
 	// StaysOwing those of them who owe anything: "18 of 21 paid up".
 	StaysOpen  int `json:"stays_open"`
@@ -280,17 +286,23 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 		occupancy.Percentage = float64(occupancy.OccupiedBeds) / float64(occupancy.TotalBeds) * 100
 	}
 
-	// 2. Collected this month — rent only. A deposit is held, not earned, and
-	// counting it here would put a ₹16,000 spike in the month someone moved in.
-	// Rent a deposit paid off at move-out does count (money.go). Same loader as
-	// Insights, so this tile is always the last row of its table.
+	// 2. Collected this month: rent paid toward this month's rent, whenever
+	// it came. A deposit is held, not earned, and never counts. Rent a deposit
+	// paid off at move-out does. Same ledger as Insights, so this tile is
+	// always the last row of its table. The money question (what came in,
+	// deposits included) still goes by the day it arrived.
 	firstOfMonth, collectedUntil := collectedWindow(today)
+	ledger, err := loadRentLedger(h.db, ownerID, today)
+	if err != nil {
+		return serverError(c, err, "failed to fetch rent paid this month")
+	}
+	month := firstOfMonth.Format("2006-01")
+	collectedThisMonth := ledger.paidFor()[month]
 	money, err := loadMoneyByMonth(h.db, ownerID, firstOfMonth, collectedUntil)
 	if err != nil {
 		return serverError(c, err, "failed to fetch revenue")
 	}
-	thisMonth := money[firstOfMonth.Format("2006-01")]
-	collectedThisMonth := thisMonth.rentCollected()
+	thisMonth := money[month]
 
 	// 3. Stays for expected/overdue: every open stay, and those that ended
 	// this month, which were billed this month too (computeRevenue).
@@ -346,6 +358,7 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 	revenue.DepositsInThisMonth = thisMonth.DepositsIn
 	revenue.ReturnedThisMonth = thisMonth.Returned
 	revenue.NetInThisMonth = thisMonth.netIn()
+	revenue.OtherMonths = ledger.otherMonths(month, firstOfMonth, dateOnly(today))
 
 	movedOut, err := loadMovedOut(h.db, ownerID)
 	if err != nil {

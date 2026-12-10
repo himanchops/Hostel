@@ -21,17 +21,23 @@ const RANGES = [1, 3, 6, 12] as const;
 const RANGE_KEY = "insights:months";
 
 /**
- * Two questions about the same money (backend money.go). Rent measures rent
- * against rent due; All money is every rupee in, minus what went back, which is what
- * the bank and the cash drawer show together. The owner switches between them,
- * so the page remembers the last one on this device.
+ * Two questions about the same money (backend money.go). Rent measures each
+ * month's rent against how much of it has been paid, whenever the money came
+ * (rentmonths.go); All money is every rupee in, minus what went back, by the
+ * day it arrived, which is what the bank and the cash drawer show together.
+ * The owner switches between them, so the page remembers the last one on
+ * this device.
  */
 type View = "rent" | "money";
 const VIEW_KEY = "insights:view";
 
-/** Which lines of a month each view lists, so the lines add up to its row. */
+/**
+ * Which lines of a month each view lists, so the lines add up to its row. The
+ * Rent view's come from `rent_entries` (what paid the month's rent), All
+ * money's from `entries` (what arrived in the month).
+ */
 const VIEW_KINDS: Record<View, MoneyEntryKind[]> = {
-  rent: ["rent", "deposit_to_rent", "advance_returned", "waived"],
+  rent: ["rent", "deposit_to_rent", "waived"],
   money: ["rent", "deposit", "returned"],
 };
 
@@ -58,6 +64,14 @@ const LONG_MONTHS = [
 function monthName(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return `${MONTHS[m - 1]} ${y}`;
+}
+
+/** "Jan" or "Jan–Feb": the months rent was paid ahead for, after `month`. */
+function monthSpan(month: string, until: string): string {
+  const [y, m] = month.split("-").map(Number);
+  const next = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, "0")}`;
+  const short = (k: string) => MONTHS[Number(k.slice(5, 7)) - 1];
+  return !until || until <= next ? short(next) : `${short(next)}–${short(until)}`;
 }
 
 function dayName(date: string): string {
@@ -186,6 +200,11 @@ export default function InsightsPage() {
   const thisMonth = data?.occupancy.at(-1);
   const billed = data?.rent_billed_paise ?? 0;
   const paidShare = billed > 0 ? ((data?.rent_paid_paise ?? 0) / billed) * 100 : null;
+  // Rent already paid for months to come belongs to no row yet; the month
+  // under way says so in a line of its own.
+  const ahead = data && data.ahead_paise > 0
+    ? { paise: data.ahead_paise, until: data.ahead_until ?? "" }
+    : null;
   // The whole of each month, rent days still to come included, beside what
   // has fallen due by today. Expected was once only the second, which on the
   // 3rd read ₹10,000 for a month worth ten times that.
@@ -239,12 +258,12 @@ export default function InsightsPage() {
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             {view === "rent" ? (
               <>
-                {/* The % is paid against rent due stay by stay, not collected
-                    against due: pooled, one tenant's advance made up for
-                    another's debt, and "99% collected" sat beside ₹6,000
-                    still owed (computePaidShare). */}
+                {/* The % is paid against rent due stay by stay, not pooled:
+                    pooled, one tenant's advance made up for another's debt,
+                    and "99% collected" sat beside ₹6,000 still owed
+                    (rentLedger.paidShare). */}
                 <Tile
-                  label="Rent collected"
+                  label="Rent paid"
                   value={formatCurrency(totalCollected)}
                   // Short on purpose: the page's subtitle already names the months.
                   note={expectedTotal > 0 ? `of ${formatCurrency(expectedTotal)} expected` : "nothing expected in this range"}
@@ -301,12 +320,12 @@ export default function InsightsPage() {
                 message="Once a tenant is placed in a bed, each month's rent and money shows up here."
               />
             ) : (
-              token && <MonthTable rows={[...revenue].reverse()} view={view} token={token} />
+              token && <MonthTable rows={[...revenue].reverse()} view={view} token={token} ahead={ahead} />
             )}
           </Card>
           {view === "rent" && revenue.length > 0 && (
             <p className="-mt-2 mb-4 px-1 text-xs text-stone-400">
-              Rent counts in the month it was paid, so advances and late rent can take a month over or under 100%.
+              A month&rsquo;s rent counts as paid once it is paid, whenever the money came. For money by the day it arrived, see All money.
             </p>
           )}
 
@@ -345,7 +364,7 @@ export default function InsightsPage() {
                           </InfoTip>
                         </span>
                       </th>
-                      <th className="px-4 py-2 text-right font-medium">Rent collected</th>
+                      <th className="px-4 py-2 text-right font-medium">Rent paid</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -385,7 +404,10 @@ function Tile({ label, value, note, detail, href, valueClassName }: {
  * figure here is read, not compared by eye — and a chart on a touch screen
  * hides its numbers behind a hover the iPad does not have.
  */
-function MonthTable({ rows, view, token }: { rows: RevenuePoint[]; view: View; token: string }) {
+/** `rows` are newest first, so rows[0] is the month under way; `ahead` is rent already paid for months after it. */
+function MonthTable({ rows, view, token, ahead }: {
+  rows: RevenuePoint[]; view: View; token: string; ahead: { paise: number; until: string } | null;
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, MonthDetail | "loading" | { error: string }>>({});
 
@@ -422,7 +444,7 @@ function MonthTable({ rows, view, token }: { rows: RevenuePoint[]; view: View; t
             {view === "rent" ? (
               <>
                 <th className={th}>Expected</th>
-                <th className={`${th} w-[45%]`}>Collected</th>
+                <th className={`${th} w-[45%]`}>Paid</th>
               </>
             ) : (
               <>
@@ -435,7 +457,7 @@ function MonthTable({ rows, view, token }: { rows: RevenuePoint[]; view: View; t
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.map((r, i) => {
             const isOpen = open === r.month;
             // No % while rent days are still to come: the tile already says
             // "₹X of ₹Y expected", and its % is of rent due. Two percentages
@@ -478,6 +500,16 @@ function MonthTable({ rows, view, token }: { rows: RevenuePoint[]; view: View; t
                       <td className={td}>
                         <span className="font-medium text-stone-800">{formatCurrency(r.collected_paise)}</span>
                         {pct !== null && <span className="ml-1.5 text-xs text-stone-400">{pct.toFixed(0)}%</span>}
+                        {/* Said on the row, small: a month that ended short
+                            still reads as short until it is paid. */}
+                        {pct !== null && r.expected_paise > r.collected_paise && (
+                          <span className="block text-[11px] text-stone-400">{formatCurrency(r.expected_paise - r.collected_paise)} still owed</span>
+                        )}
+                        {i === 0 && ahead && (
+                          <span className="block text-[11px] text-stone-400">
+                            +{formatCurrency(ahead.paise)} paid ahead for{"\u00a0"}{monthSpan(r.month, ahead.until)}
+                          </span>
+                        )}
                         {pct !== null && (
                           <span className="ml-auto mt-1.5 block w-full max-w-40 sm:inline-block sm:align-middle">
                             <Meter percent={pct} tone={pct >= 95 ? "emerald" : pct >= 60 ? "indigo" : "amber"} />
@@ -541,9 +573,13 @@ function MonthLines({
   if ("error" in detail) return <p className="text-sm text-red-600">{detail.error}</p>;
 
   const kinds = VIEW_KINDS[view];
-  const lines = detail.entries.filter((e) => kinds.includes(e.kind));
+  const lines = (view === "rent" ? detail.rent_entries : detail.entries).filter((e) => kinds.includes(e.kind));
   if (lines.length === 0) {
-    return <p className="text-sm text-stone-400">Nothing {view === "rent" ? "collected" : "came in or went out"} in {monthName(row.month)}.</p>;
+    return (
+      <p className="text-sm text-stone-400">
+        {view === "rent" ? `None of ${monthName(row.month)}'s rent paid yet.` : `Nothing came in or went out in ${monthName(row.month)}.`}
+      </p>
+    );
   }
   // A waiver is listed but adds nothing: no money moved.
   const value = (e: MoneyEntry) => (KIND[e.kind].noMoney ? 0 : KIND[e.kind].out ? -e.amount_paise : e.amount_paise);
@@ -574,7 +610,9 @@ function MonthLines({
         })}
       </div>
       <ul className="divide-y divide-stone-100">
-        {shown.map((e, i) => <MoneyLine key={`${e.stay_id}-${e.kind}-${e.date}-${i}`} entry={e} />)}
+        {shown.map((e, i) => (
+          <MoneyLine key={`${e.stay_id}-${e.kind}-${e.date}-${i}`} entry={e} month={view === "rent" ? row.month : undefined} />
+        ))}
       </ul>
       {ordered.length > LINES_SHOWN && (
         <Button size="sm" variant="secondary" className="mt-2" onClick={() => setAll((v) => !v)}>
@@ -586,15 +624,25 @@ function MonthLines({
           Close {monthName(row.month)}
         </button>
         <span className="tabular-nums">
-          {view === "rent" ? "Collected" : "Net in"}: <span className="font-semibold text-stone-800">{signed(total)}</span>
+          {view === "rent" ? "Paid" : "Net in"}: <span className="font-semibold text-stone-800">{signed(total)}</span>
         </span>
       </div>
     </div>
   );
 }
 
-function MoneyLine({ entry: e }: { entry: MoneyEntry }) {
+/**
+ * `month` is set in the Rent view, where a line is rent for that month: one
+ * that arrived in a later month was paid late, one from an earlier month was
+ * paid ahead.
+ */
+function MoneyLine({ entry: e, month }: { entry: MoneyEntry; month?: string }) {
   const kind = KIND[e.kind];
+  const arrived = e.date.slice(0, 7);
+  const timing = !month || e.kind === "waived" ? null
+    : arrived > month ? { label: "Paid late", tone: "warning" as BadgeTone }
+    : arrived < month ? { label: "Paid ahead", tone: "info" as BadgeTone }
+    : null;
   const place = [e.room_name, e.bed_name].filter(Boolean).join(" · ");
   // One row from sm up. On a phone, two: date, name and amount on top, and
   // the details under the name — `sm:contents` dissolves that second row's
@@ -615,9 +663,11 @@ function MoneyLine({ entry: e }: { entry: MoneyEntry }) {
       <span className={`text-right tabular-nums sm:order-last sm:w-24 ${kind.noMoney ? "text-stone-400" : kind.out ? "font-medium text-overdue-700" : "font-medium text-stone-800"}`}>
         {kind.out ? signed(-e.amount_paise) : formatCurrency(e.amount_paise)}
       </span>
-      <span className="col-span-2 col-start-2 flex items-center gap-2 text-xs text-stone-400 sm:contents">
+      <span className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-400 sm:contents">
         <Badge tone={kind.tone}>{kind.label}</Badge>
+        {timing && <Badge tone={timing.tone}>{timing.label}</Badge>}
         <span className="sm:w-14">{payMethodLabel(e.payment_type)}</span>
+        {e.of_paise ? <span className="whitespace-nowrap">part of {formatCurrency(e.of_paise)}</span> : null}
         {place && <span className="sm:hidden">{place}</span>}
       </span>
     </li>

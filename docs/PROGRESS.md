@@ -4308,6 +4308,48 @@ new database first, never over the live one.
 
 ---
 
+## Rent counts to the month it was for (Dec 2026)
+
+Insights counted rent in the month it arrived. November's rent paid on
+2 December left November short for good and pushed December over 100%, and
+an advance for January read as December's rent. The owner reads a month the
+way the paper notebook does: a box per tenant per month, ticked off oldest
+first. So now a month's "Paid" is how much of its own rent has been paid,
+whenever the money came.
+
+- **One ledger** (`backend/internal/handlers/rentmonths.go`):
+  `allocateRent` ticks off each stay's rent credits (rent payments, and rent
+  a deposit paid off at settlement) oldest cycle first. A waiver shrinks the
+  month it was for; rent handed back at settlement comes off what was paid
+  beyond the stay. `loadRentLedger` does it for every stay of an owner, and
+  Insights, its month lists and the dashboard all read it.
+- **Insights, Rent view:** each month's Paid is its own rent paid; a past
+  month says "₹X still owed"; the month under way says "+₹X paid ahead for
+  Jan". A month's list shows what paid it, with "Paid late" / "Paid ahead"
+  and "part of ₹10,000" where one payment paid two months. The tile is "Rent
+  paid", and By room counts the room they were in that month.
+- **All money is unchanged:** money by the day it arrived.
+- **Dashboard:** the tile is "December rent paid", Insights' row for this
+  month. Rent that came in this month for other months shows underneath in
+  green, a line each: "+₹24,000 late rent for Oct–Nov", "+₹7,000 paid ahead
+  for Jan" (`other_months`). The owner asked for that so the money that came
+  in is all on the tile.
+- Gone: `computePaidShare`, `moneyMonth.rentCollected`,
+  `settlementFlow.rentDelta` and the per-room payments query, all replaced
+  by the ledger.
+
+### Verification
+- Unit tests (`rentmonths_test.go`): the six-tenant December example the
+  owner signed off on, with exact figures (Oct ₹95,000, Nov ₹90,000, Dec
+  ₹68,000, Jan ₹7,000 ahead; ₹24,000 late in December), plus waivers, an
+  advance handed back, a deposit paying the oldest month, tomorrow's
+  payment, a bed move, a cancelled booking and a zero rent.
+- E2E: the Insights, dashboard and waiver tests updated to the new labels.
+  The roll-ups test now proves that ₹7,500 paid today by someone a month
+  behind is last month's rent and shows as late rent on the tile.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`

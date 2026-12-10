@@ -801,7 +801,10 @@ export interface RevenueSummary {
   /** The month's whole rent, rent days still to come included; due_this_month is the part due by today. */
   expected_this_month: number;  // paise
   due_this_month: number;       // paise
+  /** Rent paid toward this month's rent, whenever it came (backend rentmonths.go). */
   collected_this_month: number; // paise
+  /** Rent that came in this month for other months: late rent and rent paid ahead. */
+  other_months: OtherMonths;
   overdue_amount: number;       // paise, including moved_out_owed
   /** Everyone billed now, and how many of them owe anything: "18 of 21 paid up". */
   stays_open: number;
@@ -812,6 +815,16 @@ export interface RevenueSummary {
   deposits_in_this_month: number; // paise
   returned_this_month: number;    // paise
   net_in_this_month: number;      // paise, may be negative
+}
+
+/** Months are "2026-11"; a span is empty when its amount is 0. */
+export interface OtherMonths {
+  late_paise: number;
+  late_from?: string;
+  late_to?: string;
+  ahead_paise: number;
+  ahead_from?: string;
+  ahead_to?: string;
 }
 
 export interface AlertsSummary {
@@ -934,14 +947,15 @@ export const paymentsBoardApi = {
  * Each month answers two questions (backend money.go):
  *  - Rent: `expected_paise` against `collected_paise`. Expected is the whole
  *    month, rent days still to come included; `due_paise` is the part due by
- *    today, and differs only for the month under way. Collected is rent
- *    received, plus rent a deposit paid off at move-out, less rent paid ahead
- *    and handed back. The last month equals the dashboard's tile.
+ *    today, and differs only for the month under way. Collected is how much
+ *    of the month's own rent has been paid, whenever the money came: each
+ *    tenant's rent is ticked off oldest month first (backend rentmonths.go).
+ *    The last month equals the dashboard's tile.
  *  - Money: `net_in_paise`, which is every rupee in (rent and deposits, cash
  *    and online) less refunds handed back. It is what the bank and the cash
  *    drawer together should show, and it can be negative.
  * Money is keyed by the month it moved. A settlement is dated the day the
- * tenant left.
+ * tenant left. Rent is keyed by the month it was for.
  */
 export interface RevenuePoint {
   month: string;   // "2026-09"
@@ -981,6 +995,7 @@ export interface RoomInsight {
   percentage: number;
   /** Beds taken today: an open stay in this room. */
   occupied_now: number;
+  /** Rent paid toward the range's months, by the room they were in that month. */
   collected_paise: number;
 }
 
@@ -989,6 +1004,9 @@ export interface InsightsData {
   /** Rent due in the range by today, and how much of it is paid, stay by stay. */
   rent_billed_paise: number;
   rent_paid_paise: number;
+  /** Rent already paid for months after this one, through ahead_until ("2027-01"). */
+  ahead_paise: number;
+  ahead_until?: string;
   from_date: string;
   to_date: string;
   revenue: RevenuePoint[];
@@ -1015,6 +1033,8 @@ export interface MoneyEntry {
   tenant_name: string;
   room_name?: string;
   bed_name?: string;
+  /** The whole payment, when this line is only part of it (it paid two months). */
+  of_paise?: number;
 }
 
 export interface MonthDetail {
@@ -1022,7 +1042,10 @@ export interface MonthDetail {
   label: string;
   from_date: string;
   to_date: string;
+  /** The month's money by the day it arrived: the All money view. */
   entries: MoneyEntry[];
+  /** What paid this month's rent, whenever it came, and what was waived: the Rent view. */
+  rent_entries: MoneyEntry[];
 }
 
 export const insightsApi = {

@@ -8,6 +8,7 @@ import {
   paymentsBoardApi,
   DashboardData,
   formatCurrency,
+  type OtherMonths,
 } from "@/lib/api";
 import { departureFacts, dueSoon, localToday } from "@/lib/due";
 import { payMethodLabel } from "@/lib/payMethod";
@@ -133,17 +134,21 @@ export default function DashboardPage() {
             note={occ && occ.total_beds > 0 ? `${occ.percentage.toFixed(0)}% full today` : undefined}
           />
           <StatCard
-            label="Collected This Month"
+            // How much of this month's own rent is paid, whenever it came
+            // (backend rentmonths.go). Rent that came in for other months is
+            // said underneath, so the money that came in is all on the tile.
+            label={`${LONG_MONTHS[Number(localToday().slice(5, 7)) - 1]} rent paid`}
             value={formatCurrency(rev?.collected_this_month ?? 0)}
             icon={<RupeeIcon className="h-4 w-4" />}
             tone="emerald"
-            /* This figure is the last bar of the Insights chart — a unit test
-               pins them equal. Linking makes that a doorway rather than a
+            /* This figure is the last row of the Insights table: both read the
+               same rent ledger. Linking makes that a doorway rather than a
                duplicate. */
             href="/insights"
-            // Rent only (owner, 27 Oct 2026): the tile says Collected and
-            // means rent. Deposits and refunds are Insights → All money.
+            // Rent only (owner, 27 Oct 2026). Deposits and refunds are
+            // Insights → All money.
             note={rev && rev.expected_this_month > 0 ? `of ${formatCurrency(rev.expected_this_month)} expected` : undefined}
+            extra={rev ? otherMonthLines(rev.other_months) : undefined}
             progress={
               rev && rev.expected_this_month > 0
                 ? Math.min(100, (rev.collected_this_month / rev.expected_this_month) * 100)
@@ -403,12 +408,34 @@ function PeekList({
   );
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LONG_MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** "Nov" or "Oct–Nov", from "2026-10" and "2026-11". */
+function monthRange(from?: string, to?: string): string {
+  const short = (m: string) => SHORT_MONTHS[Number(m.slice(5, 7)) - 1];
+  if (!from) return "";
+  return !to || to === from ? short(from) : `${short(from)}–${short(to)}`;
+}
+
+/** A line each for late rent and rent paid ahead that came in this month; none when there was none. */
+function otherMonthLines(o: OtherMonths): string[] {
+  return [
+    o.late_paise > 0 ? `+${formatCurrency(o.late_paise)} late rent for ${monthRange(o.late_from, o.late_to)}` : "",
+    o.ahead_paise > 0 ? `+${formatCurrency(o.ahead_paise)} paid ahead for ${monthRange(o.ahead_from, o.ahead_to)}` : "",
+  ].filter(Boolean);
+}
+
 function StatCard({
   label,
   value,
   icon,
   tone = "neutral",
   note,
+  extra,
   valueClassName,
   progress,
   stripe = false,
@@ -419,6 +446,8 @@ function StatCard({
   icon: React.ReactNode;
   tone?: keyof typeof STAT_TONES;
   note?: string;
+  /** Short lines under the note, in green: money that came in beside the figure. */
+  extra?: string[];
   valueClassName?: string;
   /** 0–100; renders a thin bar under the value. */
   progress?: number;
@@ -445,6 +474,9 @@ function StatCard({
         </div>
       )}
       {note && <p className="mt-1 whitespace-pre-line text-xs tabular-nums text-stone-400">{note}</p>}
+      {extra?.map((line) => (
+        <p key={line} className="mt-0.5 text-xs tabular-nums text-emerald-700">{line}</p>
+      ))}
     </>
   );
 
