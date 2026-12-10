@@ -9,15 +9,16 @@ import (
 // Two different questions get asked of the same money, and they need two
 // different answers.
 //
-//   - "How is the rent doing?" — rent collected against rent billed. A deposit
-//     is not rent and must never count here, or a month with three move-ins
-//     reads as 108% collected.
+//   - "How is the rent doing?" — each month's rent against how much of it has
+//     been paid, whenever the money came (rentmonths.go). A deposit is not
+//     rent and must never count here, or a month with three move-ins reads as
+//     108% collected.
 //   - "What came in?" — every rupee that arrived, cash and online, rent and
 //     deposit, less what went back out at move-out. This is the figure the
 //     owner checks against the bank and the cash drawer together.
 //
-// Both are built from one loader, so the dashboard and Insights cannot drift
-// apart on either.
+// The dashboard and Insights read each from one place (loadRentLedger and
+// loadMoneyByMonth), so they cannot drift apart on either.
 //
 // Settlements are money too. Each one is dated on the stay's end_date, the day
 // the tenant left. A settlement has no date of its own, only created_at, which
@@ -30,7 +31,8 @@ import (
 //     the rent is paid, and without this a leaver's last month reads as owed
 //     forever (BACKLOG → "Insights ignores settlements").
 //   - advanceReturned: rent paid ahead and then handed back. It was counted as
-//     rent when it arrived, so it comes off rent collected when it leaves.
+//     rent when it arrived, so it comes off rent when it leaves. By the month
+//     rent was for, it comes off what was paid beyond the stay (allocateRent).
 
 // moneyMonth is one calendar month's money, in paise.
 type moneyMonth struct {
@@ -40,12 +42,6 @@ type moneyMonth struct {
 	DepositReturned int64 `json:"deposit_returned_paise"` // the deposit part of Returned
 	DepositToRent   int64 `json:"deposit_to_rent_paise"`  // rent a deposit covered at settlement
 	AdvanceReturned int64 `json:"advance_returned_paise"` // rent paid ahead, handed back at settlement
-}
-
-// rentCollected answers the rent question: rent received, plus rent a deposit
-// paid off, less rent paid ahead and given back.
-func (m moneyMonth) rentCollected() int64 {
-	return m.RentPaid + m.DepositToRent - m.AdvanceReturned
 }
 
 // netIn answers the money question: everything that arrived, less everything
@@ -99,11 +95,6 @@ func (f settlementFlow) depositReturned() int64 {
 		return back
 	}
 	return 0
-}
-
-// rentDelta is what the settlement changes about rent collected.
-func (f settlementFlow) rentDelta() int64 {
-	return settlementRent(f.DepositPaise, f.DuesPaise) - f.AdvanceReturned
 }
 
 func loadSettlementFlows(db *sqlx.DB, ownerID int64, from, to time.Time) ([]settlementFlow, error) {

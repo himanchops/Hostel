@@ -162,13 +162,19 @@ Key conventions to carry forward:
   file, calls `removeFiles` after the change. A new file column also joins
   `fileInUseSQL` and `tenantFilesSQL`, or a delete can remove a file another
   row still uses.
-- **Rent and money are two questions** (`handlers/money.go`). "Collected" is
-  rent: rent payments, plus rent a deposit paid off at settlement, less an
-  advance handed back. It never includes a deposit. "Net in" is money: every
-  approved payment of both kinds, less refunds. Settlements are dated on the
-  stay's `end_date`, never `created_at`. Anything that reports collected rent
-  or money in by month goes through `loadMoneyByMonth`, so the dashboard and
-  Insights cannot drift.
+- **Rent and money are two questions** (`handlers/money.go`). Rent goes by
+  the month it was for; money goes by the day it arrived (Dec 2026).
+  - A month's rent "paid" (`collected_paise`, the dashboard's
+    `collected_this_month`) is how much of that month's own rent has been
+    paid, whenever it came. `loadRentLedger` (`handlers/rentmonths.go`) ticks
+    off each stay's rent payments, and rent a deposit paid off at settlement,
+    oldest month first. A waiver shrinks its month; rent handed back comes
+    off what was paid beyond the stay. Anything that asks which month rent
+    paid reads that ledger, so the dashboard, Insights and its month lists
+    cannot drift. It never includes a deposit.
+  - "Net in" is money: every approved payment of both kinds, less refunds,
+    by the day it arrived, through `loadMoneyByMonth`. Settlements are dated
+    on the stay's `end_date`, never `created_at`.
 - **"Expected" is the whole month; "due" is what has fallen due by today**
   (Nov 2026). Insights' `expected_paise` and the dashboard's
   `expected_this_month` count every rent day in the month, including those

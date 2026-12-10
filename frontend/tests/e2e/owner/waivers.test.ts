@@ -99,7 +99,7 @@ test.describe("Waiving what is owed", () => {
     await expect(page.getByText("−₹4,000 waived")).toBeVisible();
     await page.getByRole("button", { name: `${months[m - 1]} ${y}`, exact: true }).tap();
     await expect(page.getByText("Waived", { exact: true })).toBeVisible();
-    await expect(page.getByText("Collected: ₹0")).toBeVisible();
+    await expect(page.getByText("Paid: ₹0")).toBeVisible();
 
     // Take it back: they owe it again.
     await page.goto(`/tenants/${s.tenantId}`);

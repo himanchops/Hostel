@@ -83,14 +83,23 @@ test.describe("Dashboard roll-ups", () => {
 
     // M3: today's ₹7,500 counts; tomorrow's ₹1,000 does not. (On the last day
     // of a month the month bound excludes it too, so that day proves less.)
-    expect(dashboard.revenue.collected_this_month).toBe(750000);
+    // Rent is ticked off oldest month first (Dec 2026): the bed-less tenant
+    // owed last month, so today's ₹7,500 paid last month, none of this one,
+    // and the tile says so in a line of its own.
+    expect(dashboard.revenue.collected_this_month).toBe(0);
+    const lastMonth = monthStart(-1).slice(0, 7);
+    expect(dashboard.revenue.other_months).toEqual({
+      late_paise: 750000, late_from: lastMonth, late_to: lastMonth, ahead_paise: 0,
+    });
 
     // And the tiles say the same, on an iPad.
     await loginAs(page, token);
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto("/dashboard");
+    const short = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     await expect(
-      page.locator("a, div").filter({ hasText: /^Collected This Month/ }).filter({ hasText: "₹7,500" }).first(),
+      page.locator("a, div").filter({ hasText: /^\w+ rent paid/ })
+        .filter({ hasText: `+₹7,500 late rent for ${short[Number(lastMonth.slice(5, 7)) - 1]}` }).first(),
     ).toBeVisible();
     await expect(
       page.locator("a, div").filter({ hasText: /^Overdue/ }).filter({ hasText: "₹16,500" }).first(),

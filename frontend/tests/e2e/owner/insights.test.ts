@@ -143,7 +143,7 @@ test.describe("Insights", () => {
     // Tapping the month lists what makes up its figure, and they add up to it.
     await row.getByRole("button").click();
     await expect(page.getByRole("listitem").filter({ hasText: "Paid from deposit" })).toContainText("₹3,000");
-    await expect(page.getByText("Collected: ₹21,000")).toBeVisible();
+    await expect(page.getByText("Paid: ₹21,000")).toBeVisible();
     // A deposit is not rent: it is not listed in this view.
     await expect(page.getByText("Deposit", { exact: true })).toHaveCount(0);
   });
@@ -194,7 +194,7 @@ test.describe("Insights", () => {
 
     await page.goto("/dashboard");
     // The tile is the last row of the Insights table, both views.
-    const collected = page.getByText("Collected This Month").locator("..").locator("..");
+    const collected = page.getByText(/^\w+ rent paid$/).locator("..").locator("..");
     await expect(collected).toContainText("₹21,000");
     // B and C left on the 2nd, billed this month: expected is Insights' ₹23,000,
     // not the ₹14,000 of the two still here.
@@ -239,7 +239,7 @@ test.describe("Insights", () => {
 
     await loginAs(page, token);
     await page.goto("/insights");
-    const tile = page.getByText("Rent collected").locator("..");
+    const tile = page.getByText("Rent paid", { exact: true }).locator("..");
     await expect(tile).toContainText("₹8,000");
     await expect(tile).toContainText("of ₹14,000 expected");
     await expect(tile).toContainText("₹8,000 due so far · 100% paid");
@@ -251,7 +251,7 @@ test.describe("Insights", () => {
 
     // The dashboard expects the same whole month.
     await page.goto("/dashboard");
-    await expect(page.getByText("Collected This Month").locator("..").locator("..")).toContainText("of ₹14,000 expected");
+    await expect(page.getByText(/^\w+ rent paid$/).locator("..").locator("..")).toContainText("of ₹14,000 expected");
   });
 
   test("shows a full-house room and a never-let room side by side", async ({ page, request }) => {
@@ -294,7 +294,7 @@ test.describe("Insights", () => {
 
     // The tiles. Three months expected (₹24,000), all of it due since the
     // rent day is the 1st, one paid: 33%, counted for this tenant alone.
-    const rentTile = page.getByText("Rent collected").locator("..");
+    const rentTile = page.getByText("Rent paid", { exact: true }).locator("..");
     await expect(rentTile).toContainText("of ₹24,000 expected");
     await expect(rentTile).toContainText("33% paid");
     await expect(rentTile).not.toContainText("due so far");
@@ -307,7 +307,7 @@ test.describe("Insights", () => {
     // Three tiles side by side are one height. "Still owed now" is a link
     // when someone owes, and its card once stopped short of the others
     // (owner, Nov 2026).
-    const heights = await Promise.all(["Rent collected", "Still owed now", "Occupied today"].map(
+    const heights = await Promise.all(["Rent paid", "Still owed now", "Occupied today"].map(
       async (label) => (await page.getByText(label, { exact: true }).locator("..").boundingBox())!.height,
     ));
     expect(new Set(heights.map(Math.round)).size).toBe(1);
@@ -397,7 +397,7 @@ test.describe("Insights", () => {
     // 1m is this month alone: the tiles become this month's figures.
     await page.getByRole("button", { name: "1m" }).click();
     await expect(page.getByText(`${monthName(firstOf(0))} to ${monthName(firstOf(0))}`)).toBeVisible();
-    await expect(page.getByText("Rent collected").locator("..")).toContainText("₹8,000");
+    await expect(page.getByText("Rent paid", { exact: true }).locator("..")).toContainText("₹8,000");
 
     // Coming back shows 1m's figures, not only a pressed 1m button. It used to
     // load twelve months first and the remembered one second, and whichever

@@ -45,7 +45,7 @@ func TestComputeRevenueSeries_LastMonthAgreesWithDashboard(t *testing.T) {
 	stay := insightStay{RoomID: 1, RentAmount: rent, RentCycle: "monthly",
 		StartDate: date(2026, time.May, 1)}
 
-	series := computeRevenueSeries([]insightStay{stay}, nil, insightsToday, 6)
+	series := computeRevenueSeries([]insightStay{stay}, nil, nil, insightsToday, 6)
 	last := series[len(series)-1]
 
 	dash := computeRevenue([]stayRevenueRow{{
@@ -75,7 +75,7 @@ func TestComputeRevenueSeries_EndedStayStopsBilling(t *testing.T) {
 	}
 
 	// Mar, Apr, May, Jun, Jul, Aug.
-	series := computeRevenueSeries([]insightStay{stay}, nil, insightsToday, 6)
+	series := computeRevenueSeries([]insightStay{stay}, nil, nil, insightsToday, 6)
 
 	want := []int64{rent, rent, rent, 0, 0, 0}
 	for i, w := range want {
@@ -86,29 +86,35 @@ func TestComputeRevenueSeries_EndedStayStopsBilling(t *testing.T) {
 	}
 }
 
-// Collected is keyed by the month the money actually arrived, so three months
-// of arrears cleared in one payment show up as one tall bar — not smeared back
-// over the months they were owed for.
-func TestComputeRevenueSeries_ArrearsLandInThePayingMonth(t *testing.T) {
+// Three months of arrears cleared in one August payment fill June, July and
+// August: a month's Collected is its own rent paid, whenever it came
+// (rentmonths.go). It used to be one tall August and two empty months, which
+// read as two months still owed after the tenant was square.
+func TestComputeRevenueSeries_ArrearsFillTheMonthsTheyWereFor(t *testing.T) {
 	const rent = 600000 // ₹6,000
 
-	stay := insightStay{RoomID: 1, RentAmount: rent, RentCycle: "monthly",
+	stay := insightStay{StayID: 1, RoomID: 1, RentAmount: rent, RentCycle: "monthly",
 		StartDate: date(2026, time.June, 1)}
-	collected := map[string]moneyMonth{"2026-08": {RentPaid: 3 * rent}}
+	pieces, _, _ := allocateRent(ledgerStay{insightStay: stay, Credits: []rentCredit{
+		{On: date(2026, time.August, 5), Amount: 3 * rent, Kind: "rent", PaymentID: 1},
+	}}, insightsToday)
+	ledger := rentLedger{Pieces: pieces}
+	// By the day it arrived, all of it is August's: the All money view.
+	money := map[string]moneyMonth{"2026-08": {RentPaid: 3 * rent}}
 
-	series := computeRevenueSeries([]insightStay{stay}, collected, insightsToday, 3)
+	series := computeRevenueSeries([]insightStay{stay}, ledger.paidFor(), money, insightsToday, 3)
 
-	if series[0].CollectedPaise != 0 || series[1].CollectedPaise != 0 {
-		t.Errorf("June/July collected = %d/%d, want 0/0",
-			series[0].CollectedPaise, series[1].CollectedPaise)
+	for _, p := range series {
+		if p.CollectedPaise != rent {
+			t.Errorf("%s collected = %d, want %d", p.Month, p.CollectedPaise, rent)
+		}
+		if p.ExpectedPaise != rent {
+			t.Errorf("%s expected = %d, want %d", p.Month, p.ExpectedPaise, rent)
+		}
 	}
-	if series[2].CollectedPaise != 3*rent {
-		t.Errorf("August collected = %d, want %d", series[2].CollectedPaise, 3*rent)
-	}
-	// Expected for August is still a single cycle — paying early or late does
-	// not change what was billed.
-	if series[2].ExpectedPaise != rent {
-		t.Errorf("August expected = %d, want %d", series[2].ExpectedPaise, rent)
+	if series[2].RentPaid != 3*rent || series[0].RentPaid != 0 {
+		t.Errorf("rent paid by the day it arrived = %d in June, %d in August; want 0 and %d",
+			series[0].RentPaid, series[2].RentPaid, 3*rent)
 	}
 }
 
@@ -122,7 +128,7 @@ func TestComputeRevenueSeries_ThisMonthExpectsRentDaysStillToCome(t *testing.T) 
 		{RoomID: 1, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.May, 20)},
 		{RoomID: 1, RentAmount: 500000, RentCycle: "monthly", StartDate: date(2026, time.May, 1)},
 	}
-	series := computeRevenueSeries(stays, nil, insightsToday, 2)
+	series := computeRevenueSeries(stays, nil, nil, insightsToday, 2)
 	july, aug := series[0], series[1]
 
 	if july.ExpectedPaise != rent+500000 || july.DuePaise != rent+500000 {
@@ -210,7 +216,7 @@ func TestComputeOccupancySeries_BedlessStayOccupiesNothing(t *testing.T) {
 	}
 
 	// It still bills, though.
-	rev := computeRevenueSeries(stays, nil, insightsToday, 1)
+	rev := computeRevenueSeries(stays, nil, nil, insightsToday, 1)
 	if rev[0].ExpectedPaise != 500000 {
 		t.Errorf("expected = %d, want 500000 — a bed-less stay still bills",
 			rev[0].ExpectedPaise)
@@ -301,23 +307,37 @@ func TestComputeRoomInsights_OccupiedNow(t *testing.T) {
 // One tenant paid two months ahead and another owes a month. Pooled, that
 // read as 100% collected beside a month still owed. Stay by stay, the advance
 // covers only its own tenant, so the share is short by exactly the debt.
-func TestComputePaidShare_AnAdvanceCoversOnlyItsOwnTenant(t *testing.T) {
+func TestPaidShare_AnAdvanceCoversOnlyItsOwnTenant(t *testing.T) {
 	const rent = 600000 // ₹6,000
 	today := date(2026, time.October, 15)
 	from := date(2026, time.September, 1) // a two-month window
-	stays := []insightStay{
-		// Since 1 Jul: Jul–Oct billed, paid through December.
-		{StayID: 1, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.July, 1)},
-		// Since 1 Jul: Jul–Oct billed, paid Jul–Sep.
-		{StayID: 2, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.July, 1)},
-		// Left 10 Sep after paying August only: September is billed, unpaid,
-		// and the deposit covered ₹4,000 of it at settlement (in the credit).
-		{StayID: 3, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.August, 1),
-			EndDate: ptr(date(2026, time.September, 10))},
+	paid := func(stay int64, amount int64) []rentCredit {
+		return []rentCredit{{On: date(2026, time.July, 1), Amount: amount, Kind: "rent", PaymentID: stay}}
 	}
-	paid := map[int64]int64{1: 6 * rent, 2: 3 * rent, 3: rent + 400000}
+	stays := []ledgerStay{
+		// Since 1 Jul: Jul–Oct billed, paid through December.
+		{insightStay: insightStay{StayID: 1, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.July, 1)},
+			Credits: paid(1, 6*rent)},
+		// Since 1 Jul: Jul–Oct billed, paid Jul–Sep.
+		{insightStay: insightStay{StayID: 2, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.July, 1)},
+			Credits: paid(2, 3*rent)},
+		// Left 10 Sep after paying August only: September is billed, unpaid,
+		// and the deposit covered ₹4,000 of it at settlement.
+		{insightStay: insightStay{StayID: 3, RentAmount: rent, RentCycle: "monthly", StartDate: date(2026, time.August, 1),
+			EndDate: ptr(date(2026, time.September, 10))},
+			Credits: []rentCredit{
+				{On: date(2026, time.August, 1), Amount: rent, Kind: "rent", PaymentID: 3},
+				{On: date(2026, time.September, 10), Amount: 400000, Kind: "deposit_to_rent"},
+			}},
+	}
+	var l rentLedger
+	for _, s := range stays {
+		pieces, billed, _ := allocateRent(s, today)
+		l.Pieces = append(l.Pieces, pieces...)
+		l.Billed = append(l.Billed, billed...)
+	}
 
-	billed, got := computePaidShare(stays, paid, from, today)
+	billed, got := l.paidShare(from, today)
 
 	// Sep and Oct for the first two, Sep for the leaver.
 	if billed != 5*rent {
