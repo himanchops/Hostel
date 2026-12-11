@@ -10,10 +10,15 @@ import { TOUCH_TARGET } from "./touch";
  * Card owns, and pages are not allowed to hand-roll that (see CLAUDE.md). If a
  * second screen needs a range picker it should look identical for free.
  *
- * The segments share the track evenly. Where the track is a form field's full
- * width, content-sized segments left a run of empty grey after the last one,
- * which read as a missing option (Oct 2026). Where the track sits in a row it
- * is content-sized, so this changes nothing there.
+ * The segments share out the track's spare width. Where the track is a form
+ * field's full width, content-sized segments left a run of empty grey after
+ * the last one, which read as a missing option (Oct 2026).
+ *
+ * A segment starts at its label's width and never shrinks below it
+ * (`basis-auto shrink-0`). It was `flex-1` until Dec 2026, which starts every
+ * segment at zero; under touch TOUCH_TARGET's 44px min-width then replaced the
+ * "no narrower than the text" floor, and on an iPad "Another day" spilled out
+ * of its button. A mouse never saw it, because the 44px is touch-only.
  */
 export function SegmentedControl<T extends string | number>({
   options,
@@ -37,7 +42,7 @@ export function SegmentedControl<T extends string | number>({
             type="button"
             aria-pressed={selected}
             onClick={() => onChange(opt.value)}
-            className={`${TOUCH_TARGET} flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition duration-150 ease-out ${
+            className={`${TOUCH_TARGET} grow shrink-0 basis-auto whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition duration-150 ease-out ${
               selected
                 ? "bg-white text-stone-900 ring-1 ring-stone-200"
                 : "text-stone-500 hover:text-stone-800"

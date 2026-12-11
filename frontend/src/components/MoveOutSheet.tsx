@@ -11,7 +11,7 @@ import {
   moveOutSettlement, parseRupees, cycleCountLabel, advanceHeld, depositLine, BOOKING_KEPT_LABEL,
 } from "@/lib/settlement";
 import {
-  Button, Drawer, Field, FormError, Input, SegmentedControl, Skeleton, useConfirm, useToast,
+  Button, Drawer, Field, FormError, Input, SegmentedControl, Skeleton, TOUCH_LINK, useConfirm, useToast,
 } from "@/components/ui";
 
 /**
@@ -358,7 +358,7 @@ export function MoveOutSheet({
                       type="button"
                       onClick={() => setShowWorking(!showWorking)}
                       aria-expanded={showWorking}
-                      className="text-xs font-medium text-indigo-600 hover:underline"
+                      className={`${TOUCH_LINK} justify-center text-xs font-medium text-indigo-600 hover:underline`}
                     >
                       {showWorking ? "hide" : "how?"}
                     </button>
