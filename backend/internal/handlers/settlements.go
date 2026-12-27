@@ -97,7 +97,7 @@ type SettlementPreview struct {
 	AdvancePaise       int64  `json:"advance_paise"` // rent paid beyond what was billed; 0 if they owe
 	RefundPaise        int64  `json:"refund_paise"`  // the opening position, before adjustments
 	EndDate            string `json:"end_date"`      // the date dues are billed up to
-	AlreadyEnded       bool   `json:"already_ended"` // end_date came from the stay, not the request
+	AlreadyEnded       bool   `json:"already_ended"` // the stay had ended before this settlement
 	RentAmount         int64  `json:"rent_amount"`
 	RentCycle          string `json:"rent_cycle"`
 	StartDate          string `json:"start_date"`
@@ -120,7 +120,7 @@ type createSettlementRequest struct {
 	Adjustments []models.Adjustment `json:"adjustments"`
 	Notes       string              `json:"notes"`
 	RefundPaise int64               `json:"refund_paise"`
-	EndDate     string              `json:"end_date"` // YYYY-MM-DD; ignored if the stay already ended
+	EndDate     string              `json:"end_date"` // YYYY-MM-DD; on a stay that already ended, corrects the day it ended
 	// How much of a rent advance to hand back. Absent means all of it, which
 	// keeps the generous reading as the default: it is the tenant's money
 	// until the owner decides otherwise. Send 0 explicitly to keep it.
@@ -290,27 +290,14 @@ func (h *SettlementHandler) loadSettlementStay(stayID, ownerID int64) (settlemen
 
 // settlementDate decides which date rent is billed up to.
 //
-// A stay that already ended has the answer written on it, and the settlement
-// must agree with the stay rather than quietly bill a different period — so a
-// request that disagrees is refused rather than ignored. Only an open stay
-// takes the date from the request.
+// A stay that already ended is billed to the day it records, unless the
+// request names another: settling is where the owner corrects a wrong leaving
+// day, and Create writes the corrected day to the stay in the same
+// transaction, so the settlement and the ledger always describe one move-out.
 func settlementDate(stay settlementStayRow, requested string, today time.Time) (time.Time, error) {
-	if stay.EndDate != nil {
-		end := dateOnly(*stay.EndDate)
-		if requested != "" {
-			asked, err := time.Parse("2006-01-02", requested)
-			if err != nil {
-				return time.Time{}, errors.New("invalid end_date format, use YYYY-MM-DD")
-			}
-			if !dateOnly(asked).Equal(end) {
-				return time.Time{}, fmt.Errorf(
-					"this stay already ended on %s — change the stay's end date first, then settle",
-					end.Format("2006-01-02"))
-			}
-		}
-		return end, nil
+	if requested == "" && stay.EndDate != nil {
+		return dateOnly(*stay.EndDate), nil
 	}
-
 	if requested == "" {
 		return today, nil
 	}
@@ -378,17 +365,20 @@ func (h *SettlementHandler) Preview(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, errorResponse("stay not found"))
 	}
 
-	// A stay that already ended is previewed on its own end date, whatever
-	// the sheet asked: it opens on "today" before it knows the stay ended, and
-	// refusing that broke "Settle the money" on every day but the leaving
-	// day. Create stays strict, and the sheet sends no date for an ended stay.
-	requested := c.QueryParam("end_date")
-	if stay.EndDate != nil {
-		requested = ""
-	}
-	endDate, err := settlementDate(stay, requested, dateOnly(time.Now()))
+	endDate, err := settlementDate(stay, c.QueryParam("end_date"), dateOnly(time.Now()))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse(err.Error()))
+	}
+	// The same check as Create, so a day that can't be saved says so when it
+	// is picked rather than after the money is agreed.
+	if leavingDateChanged(stay.EndDate, endDate) {
+		problem, err := leavingDateProblem(h.db, stayID, stay.StartDate, stay.EndDate, endDate, time.Now())
+		if err != nil {
+			return serverError(c, err, "failed to work out the settlement")
+		}
+		if problem != "" {
+			return c.JSON(http.StatusBadRequest, errorResponse(problem))
+		}
 	}
 
 	return c.JSON(http.StatusOK, h.previewFor(stay, endDate))
@@ -427,6 +417,17 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 	endDate, err := settlementDate(stay, req.EndDate, dateOnly(time.Now()))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse(err.Error()))
+	}
+
+	moved := leavingDateChanged(stay.EndDate, endDate)
+	if moved {
+		problem, err := leavingDateProblem(h.db, stayID, stay.StartDate, stay.EndDate, endDate, time.Now())
+		if err != nil {
+			return serverError(c, err, "failed to settle stay")
+		}
+		if problem != "" {
+			return c.JSON(http.StatusBadRequest, errorResponse(problem))
+		}
 	}
 
 	dues, _ := stay.dues(endDate)
@@ -500,7 +501,7 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 		}
 	}
 
-	if stay.EndDate == nil {
+	if moved {
 		if _, err := tx.Exec(
 			`UPDATE stays SET end_date = $1, updated_at = NOW() WHERE id = $2`,
 			endDate, stayID,
@@ -517,7 +518,8 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 
 // Undo removes a stay's settlement so its payments can be corrected and the
 // stay settled again. The stay stays ended on the same day: undoing the
-// paperwork doesn't move anyone back in. Any refund already handed over is
+// paperwork doesn't move anyone back in. If that day was wrong, settling
+// again corrects it (settlementDate). Any refund already handed over is
 // the owner's to account for when they settle again.
 // DELETE /api/stays/:id/settlement
 func (h *SettlementHandler) Undo(c echo.Context) error {

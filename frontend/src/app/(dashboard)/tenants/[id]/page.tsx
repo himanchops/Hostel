@@ -561,8 +561,8 @@ export default function TenantDetailPage() {
       title: "Undo this settlement?",
       message: (
         <>
-          They still moved out on {formatDay(stay.end_date!)}. You can then fix its payments and settle
-          again with Settle the money. Money you already handed back isn&apos;t taken back: count it when
+          They stay moved out on {formatDay(stay.end_date!)}. Then use Settle the money to settle again,
+          where you can also correct the day they left. Payments can be fixed too. Money you already handed back isn&apos;t taken back: count it when
           you settle again.
         </>
       ),
@@ -1380,6 +1380,7 @@ export default function TenantDetailPage() {
           stayId={settlingStay}
           token={token}
           tenantName={tenant?.name}
+          endedOn={stays.find((s) => s.id === settlingStay)?.end_date?.slice(0, 10)}
           onDone={({ settlement }) => {
             if (settlement) {
               setSettlements((prev) => ({ ...prev, [settlement.stay_id]: settlement }));

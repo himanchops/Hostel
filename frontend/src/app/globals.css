@@ -140,14 +140,18 @@ body {
    cell) the field spilled out of its box (Dec 2026). A Mac never shows this,
    desktop WebKit included, so check it on an iPad. Taking the native
    appearance away hands the box back to CONTROL (Field.tsx), and the picker
-   still opens on tap. The min-height keeps an empty field from collapsing. */
-input[type="date"] {
-  -webkit-appearance: none;
-  appearance: none;
-  min-width: 0;
-  min-height: 2.375rem;
-}
-input[type="date"]::-webkit-date-and-time-value {
-  text-align: left;
-  margin: 0;
+   still opens on tap. The min-height keeps an empty field from collapsing.
+   In the base layer, so TOUCH_TARGET's 44px still wins: outside any layer
+   this rule beat it, and every date field was 38px under a finger. */
+@layer base {
+  input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+    min-height: 2.375rem;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+    margin: 0;
+  }
 }

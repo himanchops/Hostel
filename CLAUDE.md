@@ -152,7 +152,8 @@ Key conventions to carry forward:
   (or `TOUCH_LINK` for a standalone text link) from `components/ui/touch.ts`,
   keyed on `pointer-coarse:` — the shared Button/Input/Select already do.
   `tests/e2e/owner/touch-targets.test.ts` measures every control on every
-  screen and fails on anything smaller.
+  screen and fails on anything smaller. An element rule in `globals.css` goes
+  inside `@layer base`; outside a layer it beats every Tailwind class.
 - **Uploaded files are private** (migration 010). A file column (`*_url`)
   stores an object key, never a URL. Anything that returns a tenant or payment
   to a browser goes through `signTenant`/`signPayment` (`handlers/files.go`),
@@ -208,6 +209,13 @@ Key conventions to carry forward:
     line so the settlement still adds up
 
   A refund says how it went back (`refund_method`, migration 013).
+- **A wrong leaving day is corrected by settling again** (Dec 2026): undo the
+  settlement, then "Left on" in Settle the money can be changed, and
+  `POST /api/stays/:id/settlement` writes the day and the money together. A
+  settled stay's `end_date` can't be changed any other way. Anything that
+  writes `end_date` asks `leavingDateProblem` (`handlers/leaving.go`) first:
+  not in the future (by India's clock, since the server runs on UTC), not
+  before a bed move, and not into the next stay in that bed.
 - **Moving beds keeps the stay** (migration 014). `POST /api/stays/:id/move`
   changes `stays.bed_id` and writes a `stay_moves` row, and the deposit,
   payments and rent day stay put. `stays.bed_id` is always the bed they're in
