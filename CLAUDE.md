@@ -205,8 +205,13 @@ Key conventions to carry forward:
   - rent is never refunded (`advance_returned_paise` 0)
   - the deposit comes back only to someone who gave notice by the start of
     their last rent month (`noticeBy`, `handlers/settlements.go`)
-  - the owner can type over the final amount, recorded as a "Changed by you"
-    line so the settlement still adds up
+  - the owner can type over an amount handed back, recorded as a "Changed by
+    you" line so the settlement still adds up
+  - someone who leaves owing has no box, only "Will they pay it?", with "No"
+    first and picked (Dec 2026). What isn't coming is sent as `let_go_paise`
+    and recorded as a waiver in the settlement's transaction. Undoing the
+    settlement deletes what was let go since it, or settling again could hand
+    back deposit that was never due.
 
   A refund says how it went back (`refund_method`, migration 013).
 - **A wrong leaving day is corrected by settling again** (Dec 2026): undo the
@@ -270,7 +275,10 @@ Key conventions to carry forward:
   `waivedBeforeSQL` for a stay's billing and `waivedAfterSQL` for a leaver's
   shortfall since the settlement. Nothing that counts cash reads it:
   `total_paid`, Collected and Net in stay what arrived. Insights and the
-  dashboard take `loadWaivedByMonth` off a month's expected rent. A new
+  dashboard take `rentLedger.letGoFor` off a month's expected rent.
+  `applyWaivers` (`rentmonths.go`) spreads a waiver over the months it was
+  owed for, and the part of a leaver's shortfall that was never rent (a broken
+  chair) lowers no month. On screen the word is "let go", never "waived". A new
   "owed" figure that skips it disagrees with the tenant page.
 - **A payment is corrected from its sheet** (`components/PaymentSheet.tsx`,
   migration 016), opened by tapping its row on the tenant page or in the bed

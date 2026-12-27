@@ -8,10 +8,10 @@ import {
 import { dueDay, localToday } from "@/lib/due";
 import { PAY_METHODS, PayMethod } from "@/lib/payMethod";
 import {
-  moveOutSettlement, parseRupees, cycleCountLabel, advanceHeld, depositLine, BOOKING_KEPT_LABEL,
+  moveOutSettlement, parseRupees, cycleCountLabel, advanceHeld, depositLine, letGoFor, BOOKING_KEPT_LABEL, type WillPay,
 } from "@/lib/settlement";
 import {
-  Button, Drawer, Field, FormError, Input, SegmentedControl, Skeleton, TOUCH_LINK, useConfirm, useToast,
+  Button, ChoiceList, Drawer, Field, FormError, Input, SegmentedControl, Skeleton, TOUCH_LINK, useConfirm, useToast,
 } from "@/components/ui";
 
 /**
@@ -27,6 +27,12 @@ import {
  * moveOutSettlement): rent is never refunded, and the deposit comes back only
  * to someone who gave notice. Every one of those is a proposal. The owner has
  * the last word, and the amount handed back is a box they can type into.
+ *
+ * When they leave owing there is no box, only a question: will they pay it?
+ * "No" comes first and is picked, because someone who has left rarely does
+ * (owner, Dec 2026). What isn't coming is let go with the settlement, so it
+ * never sits on Payments or in Insights as money expected. Owners used to type
+ * 0 over the amount, which left the unpaid months reading "still owed" for good.
  *
  * A stay that already ended opens on the day it records, and that day can be
  * corrected: undoing a settlement and settling again is how a wrong leaving
@@ -84,6 +90,9 @@ export function MoveOutSheet({
   const [deductions, setDeductions] = useState<Deduction[]>([]);
   // What the owner typed over the proposed amount; null means "as proposed".
   const [typed, setTyped] = useState<string | null>(null);
+  // Will they pay what they still owe? And how much, when it is only some.
+  const [willPay, setWillPay] = useState<WillPay>("no");
+  const [paysSome, setPaysSome] = useState("");
   const [showWorking, setShowWorking] = useState(false);
   const [method, setMethod] = useState<PayMethod>("cash");
   const [addingNote, setAddingNote] = useState(false);
@@ -103,6 +112,8 @@ export function MoveOutSheet({
     setNoticeDate("");
     setDeductions([]);
     setTyped(null);
+    setWillPay("no");
+    setPaysSome("");
     setShowWorking(false);
     setMethod("cash");
     setAddingNote(false);
@@ -155,15 +166,19 @@ export function MoveOutSheet({
       }).proposed
     : 0;
   const owes = proposed < 0;
-  const typedPaise = typed === null ? null : parseRupees(typed);
-  const badTyped = typed !== null && typedPaise === null;
-  const final = typedPaise === null ? undefined : owes ? -typedPaise : typedPaise;
+  // The box is only there to hand money back; what they owe is asked about.
+  const typedPaise = typed === null || owes ? null : parseRupees(typed);
+  const badTyped = typed !== null && !owes && typedPaise === null;
+  const final = typedPaise ?? undefined;
   const sum = preview
     ? moveOutSettlement(preview.deposit_paise, preview.dues_paise, {
         returnDeposit: returnDeposit ?? false, deductions: parsedDeductions, finalRefund: final, keptLabel,
       })
     : null;
   const refund = sum?.refund ?? 0;
+  const owed = Math.max(0, -refund);
+  const letGo = owes ? letGoFor(owed, willPay, paysSome) : 0;
+  const stillOwed = owed - (letGo ?? 0);
 
   const advance = preview ? advanceHeld(preview.dues_paise) : 0;
   const kept = sum?.adjustments.find((a) => a.label.startsWith("Deposit kept"))?.amount_paise ?? 0;
@@ -172,7 +187,7 @@ export function MoveOutSheet({
   const badDate = preview !== null && !loading && preview.end_date !== endDate;
   // Settling is where a wrong leaving day gets put right.
   const corrected = Boolean(endedOn) && endDate !== endedOn;
-  const blocked = !preview || loading || badDate || badDeduction || badTyped || (addingNotice && !noticeDate);
+  const blocked = !preview || loading || badDate || badDeduction || badTyped || letGo === null || (addingNotice && !noticeDate);
 
   async function recordNotice() {
     if (stayId !== null && addingNotice && noticeDate) {
@@ -181,14 +196,17 @@ export function MoveOutSheet({
   }
 
   async function handleSettle() {
-    if (stayId === null || !preview || !sum) return;
+    if (stayId === null || !preview || !sum || letGo === null) return;
     // Said once more in a sentence before it is saved: the figure is the
     // one thing on this sheet that money changes hands on.
     const ok = await confirm({
       title: booking ? `Cancel ${first}\u2019s booking?` : ended ? `Settle ${first}\u2019s stay?` : `Move ${first} out?`,
       message: (corrected ? `They left on ${dueDay(endDate)}, not ${dueDay(endedOn!)}. ` : "") + (
         sum.refund > 0 ? `${first} gets ${formatCurrency(sum.refund)} back${method === "online" ? " by UPI" : " in cash"}.`
-          : sum.refund < 0 ? `${first} still owes ${formatCurrency(-sum.refund)}.`
+          : owes ? [
+              letGo > 0 && `${formatCurrency(letGo)} won\u2019t be paid, so it\u2019s let go.`,
+              stillOwed > 0 && `${first} owes ${formatCurrency(stillOwed)}, and stays on Payments until it\u2019s paid.`,
+            ].filter(Boolean).join(" ")
           : "No money changes hands."
       ) + " If a payment turns out wrong later, undo the settlement from their page.",
       confirmLabel: action,
@@ -205,13 +223,15 @@ export function MoveOutSheet({
         advance_returned_paise: 0,
         end_date: endDate,
         refund_method: sum.refund > 0 ? method : undefined,
+        let_go_paise: letGo || undefined,
         notes: notes.trim() || undefined,
       });
       const who = booking ? `${first}\u2019s booking` : first;
       const did = booking ? "cancelled" : ended ? "settled" : "moved out";
       toast.success(
         sum.refund > 0 ? `${who} ${did} · ${formatCurrency(sum.refund)} handed back`
-          : sum.refund < 0 ? `${who} ${did} · owes ${formatCurrency(-sum.refund)}`
+          : stillOwed > 0 ? `${who} ${did} · owes ${formatCurrency(stillOwed)}`
+          : letGo > 0 ? `${who} ${did} · ${formatCurrency(letGo)} let go`
           : `${who} ${did}`,
       );
       onDone({ settlement });
@@ -241,7 +261,9 @@ export function MoveOutSheet({
   const action = booking ? "Cancel booking" : ended ? "Settle" : "Move out";
   const title = booking ? "Cancel booking" : ended ? "Settle the money" : "Move out";
   const label = refund > 0 ? `${action} · hand back ${formatCurrency(refund)}`
-    : refund < 0 ? `${action} · they owe ${formatCurrency(-refund)}`
+    : owes && letGo === null ? action
+    : stillOwed > 0 ? `${action} · they owe ${formatCurrency(stillOwed)}`
+    : owed > 0 ? `${action} · ${formatCurrency(owed)} won\u2019t be paid`
     : action;
 
   return (
@@ -458,9 +480,45 @@ export function MoveOutSheet({
             </Button>
           </section>
 
-          {/* 4. The answer, which the owner can change */}
-          <section className={`rounded-xl p-4 ${owes ? "bg-overdue-50" : "bg-paid-50"}`}>
-            <Field label={owes ? `${first} owes you (₹)` : "Hand back (₹)"}>
+          {/* 4. The answer: what they still owe and whether it is coming, or
+              what goes back, which the owner can change */}
+          {owes ? (
+            <section className="space-y-3 rounded-xl bg-overdue-50 p-4">
+              <Line label={`${first} still owes`} value={formatCurrency(owed)} tone="danger" />
+              <h3 className="text-sm font-medium text-stone-800">
+                Will {first === "They" ? "they" : first} pay the {formatCurrency(owed)}?
+              </h3>
+              <ChoiceList<WillPay>
+                ariaLabel="Will they pay it?"
+                value={willPay}
+                onChange={setWillPay}
+                options={[
+                  { value: "no", label: <Answer title={"No, they won\u2019t pay"} note="Nothing left to chase" /> },
+                  { value: "later", label: <Answer title="Yes, later" note={"Stays on Payments until it\u2019s paid"} /> },
+                  { value: "some", label: <Answer title="Only some of it" note="You let the rest go" /> },
+                ]}
+              />
+              {willPay === "some" && (
+                <div>
+                  <Field label="How much will they pay? (₹)">
+                    <Input
+                      inputMode="decimal"
+                      autoFocus
+                      value={paysSome}
+                      onChange={(e) => setPaysSome(e.target.value)}
+                      className="w-40"
+                    />
+                  </Field>
+                  {letGo !== null
+                    ? <p className="mt-1 text-xs text-stone-600">{formatCurrency(letGo)} is let go.</p>
+                    : paysSome.trim() !== "" && (
+                      <p className="mt-1 text-[13px] text-red-600">Enter less than {formatCurrency(owed)}, like 1000.</p>
+                    )}
+                </div>
+              )}
+            </section>
+          ) : <section className="rounded-xl bg-paid-50 p-4">
+            <Field label="Hand back (₹)">
               <Input
                 inputMode="decimal"
                 value={typed ?? String(Math.abs(proposed) / 100)}
@@ -483,7 +541,7 @@ export function MoveOutSheet({
                 <SegmentedControl options={PAY_METHODS} value={method} onChange={setMethod} ariaLabel="Paid back by" />
               </div>
             )}
-          </section>
+          </section>}
 
           {addingNote ? (
             <Field label="Note">
@@ -497,6 +555,16 @@ export function MoveOutSheet({
         </div>
       )}
     </Drawer>
+  );
+}
+
+/** An answer and what it means, on two lines of one button. */
+function Answer({ title, note }: { title: string; note: string }) {
+  return (
+    <span>
+      <span className="block">{title}</span>
+      <span className="block text-xs font-normal text-stone-500">{note}</span>
+    </span>
   );
 }
 

@@ -4375,6 +4375,36 @@ settlement left the day fixed, and it had billed them an extra month._
 
 ---
 
+## Leaving with rent unpaid ✅
+_Dec 2026. The owner typed 0 over what leavers owed, so they would stop
+showing on Payments. It worked there, but Insights kept calling those months
+"still owed". Most of them never pay._
+
+- **Move out asks "Will they pay it?"** when they leave owing: "No, they
+  won't pay" (first, picked), "Yes, later", "Only some of it". It replaces the
+  amount box; handing money back is unchanged. What isn't coming goes with the
+  settlement as `let_go_paise`, a waiver made in the same transaction, so it
+  never reaches Payments, Overdue or "Still owed now". No migration.
+- **A waiver comes off the months it was owed for** (`applyWaivers`). All of it
+  used to come off one month, so two unpaid months left one "still owed" for
+  good and the other's expected rent too low. Damage charges let go lower no
+  month. Existing waivers are corrected too, because it is worked out on read.
+- **Paying after being let off** counts: their months take back that much of
+  what was let go, so the money is some month's rent (`waiversOnRent`).
+- **Undoing a settlement** also takes back what was let go since it. Kept, it
+  would come off the rent when settling again and could refund deposit.
+- **"Let go" replaces "waived"** on every screen, and the stay card says "Left
+  owing ₹X" where it said "₹X recovered" about money never received.
+- Leavers already set to 0 by hand stay as they are (owner's call).
+
+### Verification
+- Unit tests: two and three month waivers with exact figures, forward for
+  someone still here and back for a leaver; the damage share; `letGoFor`.
+- E2E (`left-owing.test.ts`): each answer, against Payments, the dashboard and
+  each month of Insights; the broken chair; undo.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { refundFor, parseRupees, cycleCountLabel, advanceHeld } from "../../src/lib/settlement";
+import { refundFor, parseRupees, cycleCountLabel, advanceHeld, letGoFor } from "../../src/lib/settlement";
 import { formatCurrency } from "../../src/lib/api";
 
 // The drawer recomputes the refund on every keystroke while the server
@@ -185,4 +185,21 @@ test("a cancelled booking: nothing billed, the rent paid to book and the deposit
   const back = moveOutSettlement(500000, -300000, { returnDeposit: false, deductions: [], keptLabel: BOOKING_KEPT_LABEL, finalRefund: 300000 });
   expect(back.refund).toBe(300000);
   expect(back.adjustments.at(-1)).toEqual({ label: CHANGED_LABEL, amount_paise: 300000 });
+});
+
+test.describe("letGoFor: what a leaver still owes and won't pay", () => {
+  test("no lets all of it go, later lets none", () => {
+    expect(letGoFor(400000, "no", "")).toBe(400000);
+    expect(letGoFor(400000, "later", "1000")).toBe(0);
+  });
+
+  test("some lets the rest go", () => {
+    expect(letGoFor(400000, "some", "1,000")).toBe(300000);
+  });
+
+  test("some needs an amount between nothing and all of it", () => {
+    for (const typed of ["", "0", "4000", "5000", "abc", "-1"]) {
+      expect(letGoFor(400000, "some", typed)).toBeNull();
+    }
+  });
 });

@@ -347,7 +347,7 @@ export interface TenantSummary {
   due_date?: string;
   due_paise?: number;
   due_state?: DueState;
-  /** Each stay that makes up balance, so "Waive some of it…" knows which. */
+  /** Each stay that makes up balance, so "Let some of it go…" knows which. */
   owing: StayOwed[];
 }
 
@@ -359,7 +359,7 @@ export interface StayOwed {
 }
 
 /**
- * Rent the owner waived (migration 017). Never a payment: it comes off what
+ * Rent the owner let go: "waiver" in the code, "let go" on screen (migration 017). Never a payment: it comes off what
  * they owe, oldest month first, and never counts as collected.
  */
 export interface Waiver {
@@ -1178,6 +1178,8 @@ export const settlementsApi = {
     advance_returned_paise?: number;
     /** How the refund went back, when something did. */
     refund_method?: "cash" | "online";
+    /** Of what they still owe, how much isn't coming. Off Payments at once. */
+    let_go_paise?: number;
   }) => request<Settlement>(`/api/stays/${stayId}/settlement`, { method: "POST", body: JSON.stringify(data) }, token),
 
   /**

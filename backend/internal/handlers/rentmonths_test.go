@@ -131,7 +131,7 @@ func TestRentLedger_APaymentSplitAcrossMonthsSaysWhatItWasPartOf(t *testing.T) {
 // expected that already left it out; what is paid next fills the rest.
 func TestAllocateRent_AWaiverShrinksItsMonth(t *testing.T) {
 	s := notebookStay(1, 900000, paid(time.October, 1, 900000), paid(time.December, 5, 900000))
-	s.Waived = map[string]int64{"2026-11": 400000}
+	s.Waived = []rentWaiver{{Month: "2026-11", Amount: 400000}}
 
 	pieces, billed, _ := allocateRent(s, notebookToday)
 
@@ -149,7 +149,7 @@ func TestAllocateRent_AWaiverShrinksItsMonth(t *testing.T) {
 func TestAllocateRent_AWaiverBiggerThanItsMonthReachesBack(t *testing.T) {
 	s := notebookStay(1, 500000)
 	s.EndDate = ptr(date(2026, time.December, 5)) // billed Oct, Nov, Dec
-	s.Waived = map[string]int64{"2026-12": 800000}
+	s.Waived = []rentWaiver{{Month: "2026-12", Amount: 800000}}
 
 	_, billed, _ := allocateRent(s, notebookToday)
 
@@ -235,5 +235,94 @@ func TestAllocateRent_NoRentStillStops(t *testing.T) {
 	pieces, _, overflow := allocateRent(s, notebookToday)
 	if len(pieces) != 0 || overflow != 500000 {
 		t.Errorf("pieces %d, overflow %d; want none and 500000", len(pieces), overflow)
+	}
+}
+
+// Someone still here who is let off two months: off both, starting at their
+// oldest unpaid one, never off a month they paid.
+func TestAllocateRent_AWaiverForTwoMonthsReachesForward(t *testing.T) {
+	s := notebookStay(1, 500000, paid(time.October, 1, 500000))
+	s.Waived = []rentWaiver{{Month: "2026-11", Amount: 800000}}
+
+	pieces, billed, _ := allocateRent(s, notebookToday)
+
+	if billed[0].Rent != 500000 || billed[1].Rent != 0 || billed[2].Rent != 200000 {
+		t.Errorf("billed = %+v, want Oct ₹5,000, Nov ₹0, Dec ₹2,000", billed)
+	}
+	if got := (rentLedger{Pieces: pieces}).paidFor(); got["2026-10"] != 500000 || len(got) != 1 {
+		t.Errorf("paid = %v, want October's ₹5,000 only", got)
+	}
+}
+
+// A leaver who paid October and part of November, all the rest let go: every
+// month's expected is what was paid, so no month reads as still owed.
+func TestLetGo_ALeaversMonthsAllReadPaid(t *testing.T) {
+	s := notebookStay(7, 500000, paid(time.October, 1, 500000), paid(time.November, 1, 200000))
+	s.EndDate = ptr(date(2026, time.December, 5))
+	s.Waived = []rentWaiver{{Month: "2026-12", Amount: 800000, On: date(2026, time.December, 5)}}
+
+	pieces, billed, _ := allocateRent(s, notebookToday)
+	l := rentLedger{Pieces: pieces, Billed: billed}
+
+	letGo, got := l.letGoFor(), l.paidFor()
+	if letGo["2026-11"] != 300000 || letGo["2026-12"] != 500000 || len(letGo) != 2 {
+		t.Errorf("let go = %v, want Nov ₹3,000 and Dec ₹5,000", letGo)
+	}
+	for _, m := range []string{"2026-10", "2026-11", "2026-12"} {
+		if owed := 500000 - letGo[m] - got[m]; owed != 0 {
+			t.Errorf("%s still reads %d owed, want 0", m, owed)
+		}
+	}
+	lines := l.monthEntries("2026-11")
+	if len(lines) != 2 || lines[1].Kind != "waived" || lines[1].AmountPaise != 300000 || lines[1].Date != "2026-12-05" {
+		t.Errorf("November's lines = %+v, want ₹2,000 paid and ₹3,000 let go on 5 Dec", lines)
+	}
+}
+
+func TestShortfallBesidesRent(t *testing.T) {
+	cases := []struct {
+		name                  string
+		deposit, dues, refund int64
+		want                  int64
+	}{
+		{"all rent", 600000, 1000000, -400000, 0},
+		{"rent and a broken chair", 600000, 1000000, -550000, 150000},
+		{"rent covered, damage not", 600000, 400000, -100000, 100000},
+		{"handed back", 600000, 400000, 200000, 0},
+		{"owner lowered it", 0, 1000000, -400000, 0},
+	}
+	for _, c := range cases {
+		if got := shortfallBesidesRent(c.deposit, c.dues, c.refund); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestWaiversOnRent_DamageComesOffFirst(t *testing.T) {
+	got := waiversOnRent([]rentWaiver{{Amount: 100000}, {Amount: 450000}}, 150000, 0)
+	if len(got) != 1 || got[0].Amount != 400000 {
+		t.Errorf("got %+v, want one of ₹4,000", got)
+	}
+}
+
+func TestValidateLetGo(t *testing.T) {
+	for _, c := range []struct {
+		letGo, refund int64
+		ok            bool
+	}{
+		{400000, -400000, true}, {100000, -400000, true}, {0, 200000, true},
+		{400001, -400000, false}, {1, 200000, false}, {-1, -400000, false},
+	} {
+		if err := validateLetGo(c.letGo, c.refund); (err == nil) != c.ok {
+			t.Errorf("validateLetGo(%d, %d) = %v, want ok %v", c.letGo, c.refund, err, c.ok)
+		}
+	}
+}
+
+// Let off ₹8,000, then paid ₹3,000 anyway: only ₹5,000 is still let go.
+func TestWaiversOnRent_PaidAnyway(t *testing.T) {
+	got := waiversOnRent([]rentWaiver{{Amount: 800000}}, 0, 300000)
+	if len(got) != 1 || got[0].Amount != 500000 {
+		t.Errorf("got %+v, want one of ₹5,000", got)
 	}
 }

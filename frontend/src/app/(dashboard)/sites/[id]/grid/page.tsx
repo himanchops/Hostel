@@ -967,11 +967,11 @@ function OccupiedPanel({
                 key={`w-${l.id}`}
                 type="button"
                 onClick={() => setOpenWaiver(l)}
-                aria-label={`Open ${formatCurrency(l.amount)} waived on ${l.created_at.slice(0, 10)}`}
+                aria-label={`Open ${formatCurrency(l.amount)} let go on ${l.created_at.slice(0, 10)}`}
                 className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left ring-1 ring-inset ring-stone-200 transition duration-150 ease-out hover:bg-stone-50"
               >
                 <div>
-                  <p className="text-sm tabular-nums text-stone-500">{formatCurrency(l.amount)} waived</p>
+                  <p className="text-sm tabular-nums text-stone-500">{formatCurrency(l.amount)} let go</p>
                   <p className="text-xs tabular-nums text-stone-400">
                     {l.created_at.slice(0, 10)}{l.notes ? ` · ${l.notes}` : ""}
                   </p>
