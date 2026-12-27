@@ -1161,7 +1161,7 @@ export interface Settlement {
 }
 
 export const settlementsApi = {
-  /** `endDate` moves the date rent is billed to; omitted means today. */
+  /** `endDate` moves the date rent is billed to; omitted means today, or the day an ended stay records. */
   preview: (token: string, stayId: number, endDate?: string) =>
     request<SettlementPreview>(
       `/api/stays/${stayId}/settlement-preview${endDate ? `?end_date=${endDate}` : ""}`,
@@ -1182,7 +1182,8 @@ export const settlementsApi = {
 
   /**
    * Takes the settlement off so its payments can be corrected and the stay
-   * settled again. The stay stays ended on the same day.
+   * settled again. The stay stays ended on the same day, until settling again
+   * corrects it.
    */
   undo: (token: string, stayId: number) =>
     request<void>(`/api/stays/${stayId}/settlement`, { method: "DELETE" }, token),

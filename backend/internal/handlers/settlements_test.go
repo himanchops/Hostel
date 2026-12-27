@@ -415,27 +415,69 @@ func TestSettlementDate_RejectsBadFormat(t *testing.T) {
 	}
 }
 
-// An already-ended stay has the answer written on it. Silently billing a
-// different period than the stay records would make the settlement and the
-// ledger disagree about the same move-out.
-func TestSettlementDate_EndedStayUsesItsOwnDate(t *testing.T) {
+// An already-ended stay is billed to the day it records, unless the owner is
+// correcting that day as they settle.
+func TestSettlementDate_EndedStay(t *testing.T) {
 	stay := settleStay()
 	end := date(2026, time.July, 31)
 	stay.EndDate = &end
+	today := date(2026, time.August, 11)
 
-	got, err := settlementDate(stay, "", date(2026, time.August, 11))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for requested, want := range map[string]time.Time{
+		"":           end,
+		"2026-07-31": end,
+		"2026-07-20": date(2026, time.July, 20),
+		"2026-08-05": date(2026, time.August, 5),
+	} {
+		got, err := settlementDate(stay, requested, today)
+		if err != nil {
+			t.Fatalf("%q: unexpected error: %v", requested, err)
+		}
+		if !got.Equal(want) {
+			t.Errorf("%q: date = %s, want %s", requested, got.Format("2006-01-02"), want.Format("2006-01-02"))
+		}
 	}
-	if !got.Equal(end) {
-		t.Errorf("date = %s, want 2026-07-31", got.Format("2006-01-02"))
+	if _, err := settlementDate(stay, "2026-03-01", today); err == nil {
+		t.Error("a corrected leaving day before the move-in should be refused")
 	}
+}
 
-	if _, err := settlementDate(stay, "2026-07-31", date(2026, time.August, 11)); err != nil {
-		t.Errorf("a request agreeing with the stay should be fine, got %v", err)
+// The owner's case: rent on the 20th and paid up to 20 Dec, left 15 Dec,
+// typed as 26 Dec. The wrong day bills a fourth month out of the deposit.
+func TestCorrectedLeavingDayChangesTheMoney(t *testing.T) {
+	stay := settlementStayRow{
+		RentAmount: 650000, RentCycle: "monthly", DepositHeld: 1000000,
+		StartDate: date(2026, time.September, 20), TotalPaid: 1950000,
 	}
-	if _, err := settlementDate(stay, "2026-08-05", date(2026, time.August, 11)); err == nil {
-		t.Error("a request disagreeing with an ended stay should be refused, not ignored")
+	for _, tc := range []struct {
+		end                  time.Time
+		cycles               int
+		wantDues, wantRefund int64
+	}{
+		{date(2026, time.December, 26), 4, 650000, 350000},
+		{date(2026, time.December, 15), 3, 0, 1000000},
+	} {
+		dues, cycles := stay.dues(tc.end)
+		if refund := refundFor(stay.DepositHeld, dues, 0, nil); cycles != tc.cycles || dues != tc.wantDues || refund != tc.wantRefund {
+			t.Errorf("%s: cycles %d dues %d refund %d, want %d %d %d",
+				tc.end.Format("2 Jan"), cycles, dues, refund, tc.cycles, tc.wantDues, tc.wantRefund)
+		}
+	}
+}
+
+// 1 am in India is still the day before on the server's clock. Moving someone
+// out "today" then must not read as a day that hasn't come.
+func TestInFuture(t *testing.T) {
+	start := date(2026, time.September, 20)
+	night := time.Date(2026, time.December, 26, 19, 30, 0, 0, time.UTC) // 1 am, 27 Dec, IST
+	if inFuture(start, date(2026, time.December, 27), night) {
+		t.Error("27 Dec is today in India")
+	}
+	if !inFuture(start, date(2026, time.December, 28), night) {
+		t.Error("28 Dec hasn't come yet")
+	}
+	if inFuture(date(2027, time.January, 5), date(2027, time.January, 5), night) {
+		t.Error("someone not arriving after all ends on their move-in day")
 	}
 }
 

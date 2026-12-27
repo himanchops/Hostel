@@ -325,6 +325,30 @@ func (h *StayHandler) Update(c echo.Context) error {
 		}
 	}
 
+	// The day they left. A settlement was worked out from it, so a settled
+	// stay keeps its day until the settlement is undone.
+	endChanged := patch.has("end_date") &&
+		(next.EndDate == nil && current.EndDate != nil ||
+			next.EndDate != nil && leavingDateChanged(current.EndDate, *next.EndDate))
+	if endChanged {
+		var settled bool
+		if err := h.db.Get(&settled, `SELECT EXISTS (SELECT 1 FROM settlements WHERE stay_id = $1)`, stayID); err != nil {
+			return serverError(c, err, "failed to update stay")
+		}
+		if settled {
+			return c.JSON(http.StatusConflict, errorResponse(settledStayMessage))
+		}
+		if next.EndDate != nil {
+			problem, err := leavingDateProblem(h.db, stayID, next.StartDate, current.EndDate, *next.EndDate, time.Now())
+			if err != nil {
+				return serverError(c, err, "failed to update stay")
+			}
+			if problem != "" {
+				return c.JSON(http.StatusBadRequest, errorResponse(problem))
+			}
+		}
+	}
+
 	// Reopening a stay (clearing end_date) must not collide with whoever is in
 	// the bed now.
 	if current.EndDate != nil && next.EndDate == nil && next.BedID != nil {

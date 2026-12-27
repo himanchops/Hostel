@@ -170,6 +170,21 @@ for (const device of [
       await check("tenant, moving out");
       await page.keyboard.press("Escape");
 
+      // Someone who already left, with the day they left being corrected.
+      const gone = await post(request, token, "/api/tenants", { name: "Gone", phone: "9812300099" });
+      const goneStay = await post(request, token, "/api/stays", {
+        tenant_id: gone.id, rent_amount: 650000, deposit_amount: 0, rent_cycle: "monthly", start_date: monthStart(-2),
+      });
+      const ended = await request.put(`${BASE}/api/stays/${goneStay.id}`, {
+        headers: { Authorization: `Bearer ${token}` }, data: { end_date: monthStart(0) },
+      });
+      expect(ended.ok()).toBeTruthy();
+      await page.goto(`/tenants/${gone.id}`);
+      await page.getByRole("button", { name: "Settle the money" }).tap();
+      await page.getByLabel("Left on").fill(monthStart(-1));
+      await expect(page.getByText("Changed by you from")).toBeVisible();
+      await check("tenant, settling");
+
       // The tenant's side, in a clean session.
       await page.context().clearCookies();
       await page.addInitScript((t) => localStorage.setItem("hostel_tenant_token", t), tenantToken);

@@ -245,23 +245,6 @@ test.describe("Settlement", () => {
     expect(preview.dues_paise).toBe(0);
     expect(preview.refund_paise).toBe(DEPOSIT);
 
-    // The sheet opens asking about today before it knows the stay ended, so
-    // the preview answers on the stay's own end date (Oct 2026). Saving a
-    // settlement for a different date is still refused: the settlement and
-    // the ledger must describe one move-out.
-    const asked = await request.get(
-      `${BASE}/api/stays/${stay.id}/settlement-preview?end_date=${isoDate(utcToday())}`,
-      { headers: auth }
-    );
-    expect(asked.status()).toBe(200);
-    expect((await asked.json()).end_date).toBe(isoDate(endedOn));
-    const conflicting = await request.post(`${BASE}/api/stays/${stay.id}/settlement`, {
-      headers: auth,
-      data: { adjustments: [], refund_paise: DEPOSIT, end_date: isoDate(utcToday()) },
-    });
-    expect(conflicting.status()).toBe(400);
-    expect((await conflicting.json()).error).toContain("already ended");
-
     const settleRes = await request.post(`${BASE}/api/stays/${stay.id}/settlement`, {
       headers: auth,
       data: { adjustments: [], refund_paise: DEPOSIT },

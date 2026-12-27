@@ -28,6 +28,10 @@ import {
  * to someone who gave notice. Every one of those is a proposal. The owner has
  * the last word, and the amount handed back is a box they can type into.
  *
+ * A stay that already ended opens on the day it records, and that day can be
+ * corrected: undoing a settlement and settling again is how a wrong leaving
+ * day is fixed, because a different day is a different sum.
+ *
  * With `booking`, the same sheet cancels a booking: someone who paid to hold
  * a place and is not coming. There is no leaving day or notice to ask about.
  * Nothing is billed for a stay that never had a bed (endedCycles, helpers.go),
@@ -46,6 +50,7 @@ export function MoveOutSheet({
   stayId,
   token,
   tenantName,
+  endedOn,
   onDone,
   onClose,
 }: {
@@ -55,6 +60,8 @@ export function MoveOutSheet({
   stayId: number | null;
   token: string;
   tenantName?: string;
+  /** The day an ended stay records (YYYY-MM-DD). It can be corrected here. */
+  endedOn?: string;
   /** Settled (and ended, if it was open), or ended with the money left for later. */
   onDone: (result: { settlement?: Settlement; ended?: Stay }) => void;
   onClose: () => void;
@@ -89,8 +96,8 @@ export function MoveOutSheet({
   useEffect(() => {
     if (!open) return;
     setPreview(null);
-    setLeaving("today");
-    setOtherDate(today);
+    setLeaving(endedOn ? "other" : "today");
+    setOtherDate(endedOn ?? today);
     setReturnDeposit(null);
     setAddingNotice(false);
     setNoticeDate("");
@@ -101,7 +108,7 @@ export function MoveOutSheet({
     setAddingNote(false);
     setNotes("");
     setError("");
-  }, [open, stayId, today]);
+  }, [open, stayId, today, endedOn]);
 
   const said = preview?.expected_end_date && preview.expected_end_date < today ? preview.expected_end_date : null;
   // A booking ends the day it is cancelled, even before the day they were due:
@@ -161,7 +168,11 @@ export function MoveOutSheet({
   const advance = preview ? advanceHeld(preview.dues_paise) : 0;
   const kept = sum?.adjustments.find((a) => a.label.startsWith("Deposit kept"))?.amount_paise ?? 0;
   const ended = preview?.already_ended ?? false;
-  const blocked = !preview || loading || badDeduction || badTyped || (addingNotice && !noticeDate);
+  // The day they picked was refused, so the figures below are for another day.
+  const badDate = preview !== null && !loading && preview.end_date !== endDate;
+  // Settling is where a wrong leaving day gets put right.
+  const corrected = Boolean(endedOn) && endDate !== endedOn;
+  const blocked = !preview || loading || badDate || badDeduction || badTyped || (addingNotice && !noticeDate);
 
   async function recordNotice() {
     if (stayId !== null && addingNotice && noticeDate) {
@@ -175,7 +186,7 @@ export function MoveOutSheet({
     // one thing on this sheet that money changes hands on.
     const ok = await confirm({
       title: booking ? `Cancel ${first}\u2019s booking?` : ended ? `Settle ${first}\u2019s stay?` : `Move ${first} out?`,
-      message: (
+      message: (corrected ? `They left on ${dueDay(endDate)}, not ${dueDay(endedOn!)}. ` : "") + (
         sum.refund > 0 ? `${first} gets ${formatCurrency(sum.refund)} back${method === "online" ? " by UPI" : " in cash"}.`
           : sum.refund < 0 ? `${first} still owes ${formatCurrency(-sum.refund)}.`
           : "No money changes hands."
@@ -192,7 +203,7 @@ export function MoveOutSheet({
         refund_paise: sum.refund,
         // Rent is never refunded: rent paid for after they leave is kept.
         advance_returned_paise: 0,
-        end_date: ended ? undefined : endDate,
+        end_date: endDate,
         refund_method: sum.refund > 0 ? method : undefined,
         notes: notes.trim() || undefined,
       });
@@ -245,7 +256,7 @@ export function MoveOutSheet({
             {saving ? "Saving…" : label}
           </Button>
           {!ended && !booking && (
-            <Button variant="ghost" size="sm" className="w-full" onClick={handleLater} disabled={saving || !preview}>
+            <Button variant="ghost" size="sm" className="w-full" onClick={handleLater} disabled={saving || !preview || badDate}>
               They&apos;ve left · settle the money later
             </Button>
           )}
@@ -268,7 +279,29 @@ export function MoveOutSheet({
           {!booking && <section>
             <h3 className="mb-1.5 text-[13px] font-medium text-stone-600">{ended ? "Left on" : "Leaving on"}</h3>
             {ended ? (
-              <p className="text-sm text-stone-800">{dueDay(preview.end_date)}</p>
+              <>
+                <Input
+                  type="date"
+                  aria-label="Left on"
+                  value={otherDate}
+                  min={preview.start_date}
+                  max={today}
+                  onChange={(e) => e.target.value && setOtherDate(e.target.value)}
+                  className="w-auto"
+                />
+                {corrected && (
+                  <p className="mt-1 text-xs text-stone-600">
+                    Changed by you from {dueDay(endedOn!)}.{" "}
+                    <button
+                      type="button"
+                      onClick={() => setOtherDate(endedOn!)}
+                      className={`${TOUCH_LINK} justify-center font-medium text-indigo-600 hover:underline`}
+                    >
+                      Undo
+                    </button>
+                  </p>
+                )}
+              </>
             ) : (
               <div className="flex flex-wrap items-end gap-2">
                 <SegmentedControl<Leaving>
@@ -294,6 +327,7 @@ export function MoveOutSheet({
                 )}
               </div>
             )}
+            {badDate && error && <div className="mt-2"><FormError>{error}</FormError></div>}
           </section>}
 
           {/* 2. The notice, and so the deposit */}
@@ -459,7 +493,7 @@ export function MoveOutSheet({
             <Button variant="ghost" size="sm" onClick={() => setAddingNote(true)}>+ Note</Button>
           )}
 
-          {error && <FormError>{error}</FormError>}
+          {error && !badDate && <FormError>{error}</FormError>}
         </div>
       )}
     </Drawer>

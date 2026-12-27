@@ -4350,6 +4350,31 @@ whenever the money came.
 
 ---
 
+## Correcting the day someone left ✅
+_Dec 2026. Someone moved out as 26 Dec had left on 15 Dec. Undoing the
+settlement left the day fixed, and it had billed them an extra month._
+
+- **Settle the money:** "Left on" is a date field, opening on the day on
+  record. Rent, notice and the refund follow it, and saving writes the day and
+  the settlement in one transaction. The confirm says "They left on 15 Dec,
+  not 26 Dec."
+- **Server** (`handlers/leaving.go`): `leavingDateProblem` guards every write
+  of `end_date`, and the preview, so a day that can't be right says so when it
+  is picked. A settled stay keeps its day until the settlement is undone;
+  before, `PUT /api/stays/:id` changed it and left the settlement's figures
+  stale.
+- **Date fields are 44px under a finger again.** The iOS rule from #81 sat
+  outside Tailwind's layers and beat `TOUCH_TARGET`, so every date field was
+  38px. It is in `@layer base` now.
+
+### Verification
+- Unit tests: the case above with exact figures (₹3,500 against ₹10,000 back),
+  and "today" at 1 am in India.
+- E2E (`move-out.test.ts`): undo, correct the day, settle; and the refusals,
+  with tenants who changed beds. `touch-targets.test.ts` visits the sheet.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`

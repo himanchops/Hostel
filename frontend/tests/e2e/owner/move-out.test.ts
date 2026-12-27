@@ -228,4 +228,120 @@ test.describe("Moving out", () => {
     await expect(page.getByText("Ravi settled · ₹10,000 handed back")).toBeVisible();
     await expect(page.getByText("Settled", { exact: true })).toBeVisible();
   });
+
+  // Moved out on the wrong day (Dec 2026): undoing the settlement left the
+  // day fixed, so the extra month's rent could never be put right.
+  test("a wrong leaving day is corrected by undoing the settlement and settling again", async ({ page, request }) => {
+    const s = await seed(request, `${RUN_ID}-wrongday`, { notice: "in time", months: 2 });
+    const now = new Date();
+    const wrong = utc(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const right = new Date(s.cycleBegan.getTime() - 4 * 86_400_000);
+
+    // Settled as leaving today: a third month comes out of the deposit.
+    const settled = await request.post(`${BASE}/api/stays/${s.stay.id}/settlement`, {
+      headers: s.auth, data: { adjustments: [], refund_paise: DEPOSIT - RENT, end_date: iso(wrong) },
+    });
+    expect(settled.status()).toBe(201);
+    // While it is settled, the day can't be changed underneath it.
+    const held = await request.put(`${BASE}/api/stays/${s.stay.id}`, { headers: s.auth, data: { end_date: iso(right) } });
+    expect(held.status()).toBe(409);
+    expect((await held.json()).error).toContain("Undo the settlement");
+
+    await loginAs(page, s.token);
+    await page.goto(`/tenants/${s.tenant.id}`);
+    await page.getByRole("button", { name: "Undo settlement…" }).tap();
+    const ask = page.getByRole("dialog");
+    await expect(ask).toContainText("correct the day they left");
+    await ask.getByRole("button", { name: "Undo settlement" }).tap();
+    await expect(page.getByText("Settlement undone")).toBeVisible();
+
+    await page.getByRole("button", { name: "Settle the money" }).tap();
+    const sheet = page.getByRole("dialog");
+    const leftOn = sheet.getByLabel("Left on");
+    await expect(leftOn).toHaveValue(iso(wrong));
+    await expect(sheet.getByRole("button", { name: "Settle · hand back ₹3,500" })).toBeVisible();
+
+    // A day that can't be right says so there, and can't be settled.
+    await leftOn.fill(iso(new Date(wrong.getTime() + 5 * 86_400_000)));
+    await expect(sheet.getByText("That day hasn't come yet. Pick today or earlier.")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: /^Settle ·/ })).toBeDisabled();
+
+    await leftOn.fill(iso(right));
+    await expect(sheet.getByText(`Changed by you from ${day(wrong)}.`)).toBeVisible();
+    await sheet.getByRole("button", { name: "Settle · hand back ₹10,000" }).tap();
+    await expect(page.getByText(`They left on ${day(right)}, not ${day(wrong)}.`)).toBeVisible();
+    await confirmSettle(page);
+    await expect(page.getByText(/settled · ₹10,000 handed back/)).toBeVisible();
+
+    const after = await (await request.get(`${BASE}/api/stays/${s.stay.id}`, { headers: s.auth })).json();
+    expect(after.end_date.slice(0, 10)).toBe(iso(right));
+    const [settlement] = await (await request.get(`${BASE}/api/tenants/${s.tenant.id}/settlements`, { headers: s.auth })).json();
+    expect(settlement.dues_paise).toBe(0);
+    expect(settlement.refund_paise).toBe(DEPOSIT);
+  });
+
+  test("a corrected leaving day can't run into whoever had the bed next", async ({ request }) => {
+    const { token } = await createOwner(request, `${RUN_ID}-next`);
+    const auth = { Authorization: `Bearer ${token}` };
+    const { siteId, roomId, bedId } = await createSiteRoomBed(request, token, `${RUN_ID}-next`);
+    const other = await (await request.post(`${BASE}/api/sites/${siteId}/rooms/${roomId}/beds`, {
+      headers: auth, data: { name: "Bed B" },
+    })).json();
+    const now = new Date();
+    const ago = (n: number) => iso(utc(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - n));
+    const stayFor = async (name: string, bed: number, start: string) => {
+      const t = await createTenantViaApi(request, token, { name, phone: phone() });
+      const res = await request.post(`${BASE}/api/stays`, {
+        headers: auth,
+        data: { tenant_id: t.id, bed_id: bed, rent_amount: RENT, deposit_amount: 0, rent_cycle: "monthly", start_date: start },
+      });
+      expect(res.status()).toBe(201);
+      return { id: (await res.json()).id as number, tenantId: t.id };
+    };
+    const end = async (id: number, on: string) => {
+      const res = await request.put(`${BASE}/api/stays/${id}`, { headers: auth, data: { end_date: on } });
+      return { status: res.status(), error: (await res.json()).error as string | undefined };
+    };
+    const move = async (id: number, bed: number, on: string) =>
+      expect((await request.post(`${BASE}/api/stays/${id}/move`, { headers: auth, data: { bed_id: bed, moved_on: on } })).ok()).toBeTruthy();
+
+    // First leaves 20 days ago; Second has the bed from 15 to 10 days ago,
+    // then moves to Bed B.
+    const first = await stayFor("First", bedId, ago(60));
+    expect((await end(first.id, ago(20))).status).toBe(200);
+    const second = await stayFor("Second", bedId, ago(15));
+    await move(second.id, other.id, ago(10));
+
+    // Second isn't in the bed any more, but was. Their first day is free.
+    const clash = await end(first.id, ago(12));
+    expect(clash.status).toBe(400);
+    expect(clash.error).toContain("Someone else was in that bed");
+    const preview = await request.get(`${BASE}/api/stays/${first.id}/settlement-preview?end_date=${ago(12)}`, { headers: auth });
+    expect(preview.status()).toBe(400);
+    expect((await end(first.id, ago(15))).status).toBe(200);
+    expect((await end(first.id, ago(25))).status).toBe(200);
+
+    // Second can't have left before the move.
+    const early = await end(second.id, ago(12));
+    expect(early.status).toBe(400);
+    expect(early.error).toContain("They changed beds on");
+    expect((await end(second.id, ago(8))).status).toBe(200);
+
+    // Third started elsewhere long before, and took Bed B only 3 days ago:
+    // Second could have stayed until then, and no later.
+    const third = await stayFor("Third", bedId, ago(9));
+    await move(third.id, other.id, ago(3));
+    expect((await end(second.id, ago(3))).status).toBe(200);
+    expect((await end(second.id, ago(2))).status).toBe(400);
+
+    // First came back for a second stay in another bed; the first can't overlap it.
+    const back = await request.post(`${BASE}/api/stays`, {
+      headers: auth,
+      data: { tenant_id: first.tenantId, bed_id: bedId, rent_amount: RENT, deposit_amount: 0, rent_cycle: "monthly", start_date: ago(22) },
+    });
+    expect(back.status()).toBe(201);
+    const twice = await end(first.id, ago(21));
+    expect(twice.status).toBe(400);
+    expect(twice.error).toContain("Their next stay began");
+  });
 });
