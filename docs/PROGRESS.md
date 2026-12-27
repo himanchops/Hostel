@@ -4405,6 +4405,31 @@ showing on Payments. It worked there, but Insights kept calling those months
 
 ---
 
+## Photos are read when they're picked ✅
+_Dec 2026. Someone registering picked an ID photo the browser could no longer
+read when they submitted. Sentry showed "The source image could not be
+decoded" and "No answer: POST /public/upload" together, the form blamed their
+connection, and every retry sent the same dead file._
+
+- **`FileField` (`components/ui`) is the only file picker a form uses.** It
+  reads and shrinks the file as it is chosen (`pickFile`, `lib/pickFile.ts`)
+  and hands the form a copy held in the page, so losing the original no
+  longer matters. Registration, both owner tenant forms and the portal's
+  payment screenshot all use it. `uploadFile` no longer shrinks.
+- **A photo that can't be opened says so under its own field** and the box is
+  emptied, so it can't be submitted. While a file is still being opened the
+  browser holds the form back at that field.
+- **Over 10 MB says it is too large**, when picked and from the server, which
+  used to answer "Choose a file to upload."
+
+### Verification
+- Go: exactly 10 MB, one byte over, far over, and no file at all.
+- E2E (`photo-picking.test.ts`): a file deleted from disk after it was picked
+  still registers; unreadable, too large and slow files; both owner forms. The
+  portal's screenshot is in `portal-money.test.ts`.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`

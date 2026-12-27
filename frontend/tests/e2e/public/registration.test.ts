@@ -229,6 +229,9 @@ test.describe("Public registration", () => {
       mimeType: "image/png",
       buffer: Buffer.from(big, "base64"),
     });
+    // Shrunk as it is picked: the form shows the smaller JPEG once it is ready,
+    // and holds Submit back until then.
+    await expect(page.getByText(/^id-front\.jpg \(/)).toBeVisible();
     await page.getByRole("button", { name: "Submit registration" }).click();
     await agreeToRules(page);
     await expect(page.getByRole("heading", { name: "You're registered" })).toBeVisible();

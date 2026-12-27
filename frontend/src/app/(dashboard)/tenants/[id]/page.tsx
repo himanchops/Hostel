@@ -18,7 +18,7 @@ import {
   Card,
   EmptyState,
   Field,
-  FileInput,
+  FileField,
   FormError,
   Input,
   Modal,
@@ -298,15 +298,9 @@ function EditProfileForm({
       </Field>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Field label="Photo">
-          <FileInput accept="image/*" onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)} />
-        </Field>
-        <Field label="ID front">
-          <FileInput accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setIdFrontFile(e.target.files?.[0] ?? null)} />
-        </Field>
-        <Field label="ID back">
-          <FileInput accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setIdBackFile(e.target.files?.[0] ?? null)} />
-        </Field>
+        <FileField label="Photo" accept="image/*" onChange={setPhotoFile} />
+        <FileField label="ID front" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={setIdFrontFile} />
+        <FileField label="ID back" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={setIdBackFile} />
       </div>
 
       {error && <FormError>{error}</FormError>}

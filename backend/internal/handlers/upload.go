@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,7 +13,12 @@ import (
 	"github.com/winnow/hostel/internal/storage"
 )
 
+// maxUploadSize is the largest file accepted (MAX_UPLOAD_BYTES, lib/pickFile.ts).
 const maxUploadSize = 10 << 20 // 10 MB
+
+// uploadEnvelope is room for the form around the file, so a file of exactly
+// the limit still fits.
+const uploadEnvelope = 64 << 10
 
 var allowedMIME = map[string]string{
 	"image/jpeg":      ".jpg",
@@ -40,14 +46,17 @@ func (h *UploadHandler) TenantUpload(c echo.Context) error {
 }
 
 func (h *UploadHandler) handle(c echo.Context, prefix string) error {
-	c.Request().Body = http.MaxBytesReader(c.Response().Writer, c.Request().Body, maxUploadSize)
+	c.Request().Body = http.MaxBytesReader(c.Response().Writer, c.Request().Body, maxUploadSize+uploadEnvelope)
 
 	file, err := c.FormFile("file")
+	// Past the limit the body stops being read, so a file that is too large
+	// arrives here as an error, not as a file with a size.
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || (err == nil && file.Size > maxUploadSize) {
+		return c.JSON(http.StatusBadRequest, errorResponse("That file is too large. The limit is 10 MB."))
+	}
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse("Choose a file to upload."))
-	}
-	if file.Size > maxUploadSize {
-		return c.JSON(http.StatusBadRequest, errorResponse("That file is too large. The limit is 10 MB."))
 	}
 
 	// Validate MIME type

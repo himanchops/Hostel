@@ -164,6 +164,10 @@ test.describe("Tenant portal: recording a payment", () => {
     // A screenshot belongs to UPI only.
     await page.getByRole("button", { name: "UPI", exact: true }).click();
     await expect(page.getByText("Screenshot", { exact: true })).toBeVisible();
+    // An empty file is what a gallery sometimes hands over for a photo it
+    // can't fetch: refused here, not after Send.
+    await page.getByLabel("Screenshot").setInputFiles({ name: "upi.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
+    await expect(page.getByText("We couldn't open this photo. Choose it again, or take a new one.")).toBeVisible();
     await page.getByRole("button", { name: "Cash", exact: true }).click();
     await expect(page.getByText("Screenshot", { exact: true })).toHaveCount(0);
 

@@ -50,7 +50,10 @@ export function Select({
   );
 }
 
-/** File picker — same box as the other controls, with a styled browse button. */
+/**
+ * File picker — same box as the other controls, with a styled browse button.
+ * Forms use `FileField`, which also reads the file; this is only its box.
+ */
 export function FileInput({
   className = "",
   ...props

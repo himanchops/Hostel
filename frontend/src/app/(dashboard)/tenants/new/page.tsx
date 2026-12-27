@@ -10,7 +10,7 @@ import {
   Button,
   Card,
   Field,
-  FileInput,
+  FileField,
   FormError,
   Input,
   PageHeader,
@@ -228,15 +228,9 @@ export default function NewTenantPage() {
             <Field label="Emergency contact phone">
               <Input type="tel" value={emergencyPhone} onChange={(e) => setEmergencyPhone(e.target.value)} placeholder="10-digit mobile" />
             </Field>
-            <Field label="Photo">
-              <FileInput accept="image/*" onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)} />
-            </Field>
-            <Field label="ID front">
-              <FileInput accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setIdFrontFile(e.target.files?.[0] ?? null)} />
-            </Field>
-            <Field label="ID back">
-              <FileInput accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setIdBackFile(e.target.files?.[0] ?? null)} />
-            </Field>
+            <FileField label="Photo" accept="image/*" onChange={setPhotoFile} />
+            <FileField label="ID front" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={setIdFrontFile} />
+            <FileField label="ID back" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={setIdBackFile} />
           </div>
         </Card>
 
