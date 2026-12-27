@@ -9,7 +9,8 @@
 export { Button, buttonClasses } from "./Button";
 export type { ButtonVariant, ButtonSize } from "./Button";
 export { Card } from "./Card";
-export { Field, Input, Select, Textarea, FileInput, FormError } from "./Field";
+export { Field, Input, Select, Textarea, FormError } from "./Field";
+export { FileField } from "./FileField";
 export { Avatar, EmptyAvatar, avatarColor, initials } from "./Avatar";
 export { Badge, CountBadge } from "./Badge";
 export { Banner } from "./Banner";

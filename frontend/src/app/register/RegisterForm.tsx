@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { registrationApi, uploadApi, ApiError } from "@/lib/api";
 import {
-  Button, Card, Field, FileInput, FormError, Input, Textarea,
+  Button, Card, Field, FileField, FormError, Input, Textarea,
 } from "@/components/ui";
 import { checkPhones, tenDigits } from "@/lib/phone";
 import { publicMessage } from "@/lib/publicError";
@@ -103,18 +103,14 @@ function UploadField({
   accept?: string;
 }) {
   return (
-    <Field
+    <FileField
       label={label}
       required={required}
       error={error}
       hint={file ? `${file.name} (${(file.size / 1024).toFixed(0)} KB)` : hint}
-    >
-      <FileInput
-        accept={accept}
-        required={required}
-        onChange={(e) => onChange(e.target.files?.[0] ?? null)}
-      />
-    </Field>
+      accept={accept}
+      onChange={onChange}
+    />
   );
 }
 

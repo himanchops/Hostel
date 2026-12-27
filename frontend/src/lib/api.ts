@@ -1,5 +1,4 @@
 import type { Due, DueState } from "./due";
-import { shrinkImage } from "@/lib/shrinkImage";
 import { reportSlowRequest, reportUnreachable } from "@/lib/reportError";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -422,9 +421,8 @@ export const tenantsApi = {
 
 async function uploadFile(endpoint: string, file: File, token?: string): Promise<string> {
   const form = new FormData();
-  // Every upload passes through here, so this one line covers registration,
-  // the owner's forms and payment proofs alike. See shrinkImage.ts.
-  form.append("file", await shrinkImage(file));
+  // Already read and shrunk when it was picked (FileField, lib/pickFile.ts).
+  form.append("file", file);
   const headers: Record<string, string> = {};
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const res = await send(`${API_BASE}${endpoint}`, { method: "POST", headers, body: form });

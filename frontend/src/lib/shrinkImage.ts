@@ -2,7 +2,7 @@ import { reportError } from "@/lib/reportError";
 import { fitWithin } from "@/lib/imageSize";
 
 /**
- * Photos are shrunk in the browser before they are uploaded.
+ * Photos are shrunk in the browser when they are picked (`pickFile`).
  *
  * A phone camera hands over 3000–4000px and 3–5 MB per picture. The person
  * uploading is usually on mobile data in a corridor, and every list that shows
@@ -17,7 +17,7 @@ const JPEG_QUALITY = 0.82;
 /** Below this, and already within MAX_EDGE, a file is sent as it is. */
 const SMALL_ENOUGH_BYTES = 600 * 1024;
 
-const SHRINKABLE = new Set(["image/jpeg", "image/png", "image/webp"]);
+export const SHRINKABLE = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 /**
  * Returns a smaller JPEG of `file`, or `file` itself when it is not an image,

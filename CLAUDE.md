@@ -163,6 +163,11 @@ Key conventions to carry forward:
   file, calls `removeFiles` after the change. A new file column also joins
   `fileInUseSQL` and `tenantFilesSQL`, or a delete can remove a file another
   row still uses.
+- **A file is read when it is picked, not when the form is sent** (Dec 2026).
+  Every form uses `FileField` (`components/ui`), whose `onChange` gives a copy
+  already read and shrunk (`lib/pickFile.ts`). The browser's own `File` is only
+  a pointer, and a phone can take the file away before submit; never upload
+  one from `e.target.files`.
 - **Rent and money are two questions** (`handlers/money.go`). Rent goes by
   the month it was for; money goes by the day it arrived (Dec 2026).
   - A month's rent "paid" (`collected_paise`, the dashboard's

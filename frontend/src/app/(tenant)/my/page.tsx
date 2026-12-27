@@ -23,7 +23,7 @@ import { HouseRulesView } from "@/components/HouseRules";
 import { ServerUnreachable } from "@/components/ServerUnreachable";
 import { HOUSE_RULES, HOUSE_RULES_VERSION } from "@/lib/houseRules";
 import {
-  Badge, Button, Card, Collapsible, EmptyState, Field, FormError, Input, SegmentedControl, useConfirm, useToast, FileInput,
+  Badge, Button, Card, Collapsible, EmptyState, Field, FormError, Input, SegmentedControl, useConfirm, useToast, FileField,
   PageLoader,
 } from "@/components/ui";
 
@@ -458,14 +458,13 @@ function StayCard({ stay, token, suggested, onUpdate }: {
                 />
               </div>
               {method === "online" && (
-                <Field label="Screenshot">
-                  <FileInput
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) => setScreenshot(e.target.files?.[0] ?? null)}
-                  />
-                </Field>
+                <FileField
+                  label="Screenshot"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={setScreenshot}
+                  hint={screenshot?.name}
+                />
               )}
-              {method === "online" && screenshot && <p className="-mt-2 text-xs text-stone-400">{screenshot.name}</p>}
               <div className="flex gap-2">
                 <Button type="submit" loading={paymentLoading}>
                   {paymentLoading ? "Sending…" : "Send"}
