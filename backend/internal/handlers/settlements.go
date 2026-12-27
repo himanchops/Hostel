@@ -128,6 +128,21 @@ type createSettlementRequest struct {
 	// How the refund went back: "cash" or "online". Only meaningful when
 	// something was handed back; ignored otherwise.
 	RefundMethod *string `json:"refund_method"`
+	// How much of what they still owe the owner is letting go, because it is
+	// not coming. Recorded as a waiver made with the settlement, so they are
+	// off Payments from the start. Only when they owe, and never more.
+	LetGoPaise int64 `json:"let_go_paise"`
+}
+
+// validateLetGo keeps what is let go inside what they owe.
+func validateLetGo(letGo, refund int64) error {
+	if letGo < 0 {
+		return errors.New("let_go_paise cannot be negative")
+	}
+	if owed := max(0, -refund); letGo > owed {
+		return fmt.Errorf("They owe %s, so that's the most you can let go.", rupees(owed))
+	}
+	return nil
 }
 
 // noticeBy is the latest day notice counts as on time for a stay ending on
@@ -454,6 +469,10 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 			req.RefundPaise, refund)))
 	}
 
+	if err := validateLetGo(req.LetGoPaise, refund); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse(err.Error()))
+	}
+
 	adjustments := models.Adjustments(req.Adjustments)
 	if adjustments == nil {
 		adjustments = models.Adjustments{}
@@ -510,6 +529,18 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 		}
 	}
 
+	// clock_timestamp(), not NOW(): inside one transaction NOW() is the
+	// settlement's own created_at, and only a waiver made after a settlement
+	// comes off its shortfall (waivedAfterSQL).
+	if req.LetGoPaise > 0 {
+		if _, err := tx.Exec(
+			`INSERT INTO rent_waivers (stay_id, amount, for_month, created_at) VALUES ($1, $2, $3, clock_timestamp())`,
+			stayID, req.LetGoPaise, monthStart(endDate),
+		); err != nil {
+			return serverError(c, err, "failed to record what was let go")
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return serverError(c, err, "failed to settle stay")
 	}
@@ -521,6 +552,10 @@ func (h *SettlementHandler) Create(c echo.Context) error {
 // paperwork doesn't move anyone back in. If that day was wrong, settling
 // again corrects it (settlementDate). Any refund already handed over is
 // the owner's to account for when they settle again.
+//
+// What was let go since the settlement goes with it. It was let off that
+// settlement's shortfall; kept, it would come off the rent owed when they
+// settle again and could hand back deposit that was never due.
 // DELETE /api/stays/:id/settlement
 func (h *SettlementHandler) Undo(c echo.Context) error {
 	ownerID := appMiddleware.GetOwnerID(c)
@@ -528,7 +563,21 @@ func (h *SettlementHandler) Undo(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse("invalid stay id"))
 	}
-	result, err := h.db.Exec(
+	tx, err := h.db.Beginx()
+	if err != nil {
+		return serverError(c, err, "failed to undo the settlement")
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(
+		`DELETE FROM rent_waivers wv
+		 USING settlements st, stays s, tenants t
+		 WHERE wv.stay_id = $1 AND st.stay_id = wv.stay_id AND wv.created_at > st.created_at
+		   AND s.id = wv.stay_id AND t.id = s.tenant_id AND t.owner_id = $2`,
+		stayID, ownerID,
+	); err != nil {
+		return serverError(c, err, "failed to undo the settlement")
+	}
+	result, err := tx.Exec(
 		`DELETE FROM settlements st
 		 USING stays s, tenants t
 		 WHERE st.stay_id = $1 AND s.id = st.stay_id AND t.id = s.tenant_id AND t.owner_id = $2`,
@@ -539,6 +588,9 @@ func (h *SettlementHandler) Undo(c echo.Context) error {
 	}
 	if rows, _ := result.RowsAffected(); rows == 0 {
 		return c.JSON(http.StatusNotFound, errorResponse("this stay has no settlement"))
+	}
+	if err := tx.Commit(); err != nil {
+		return serverError(c, err, "failed to undo the settlement")
 	}
 	return c.NoContent(http.StatusNoContent)
 }

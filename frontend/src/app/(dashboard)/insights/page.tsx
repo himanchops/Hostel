@@ -49,7 +49,7 @@ const KIND: Record<MoneyEntryKind, { label: string; tone: BadgeTone; out: boolea
   advance_returned: { label: "Rent refunded", tone: "warning", out: true },
   // Listed in the Rent view, never added up: no money moved. It is
   // already out of the month's Expected figure (migration 017).
-  waived: { label: "Waived", tone: "neutral", out: false, noMoney: true },
+  waived: { label: "Let go", tone: "neutral", out: false, noMoney: true },
 };
 
 // Spelled out rather than left to toLocaleString, whose en-IN short September
@@ -494,7 +494,7 @@ function MonthTable({ rows, view, token, ahead }: {
                         {/* Already out of Expected; said once, small, so the
                             figure explains itself without a column. */}
                         {r.waived_paise > 0 && (
-                          <span className="block text-[11px] text-stone-400">{signed(-r.waived_paise)} waived</span>
+                          <span className="block text-[11px] text-stone-400">{signed(-r.waived_paise)} let go</span>
                         )}
                       </td>
                       <td className={td}>

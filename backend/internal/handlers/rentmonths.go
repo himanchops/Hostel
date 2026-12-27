@@ -55,6 +55,22 @@ type rentCycle struct {
 	Start time.Time
 	Month string
 	Rent  int64
+	LetGo []letGoPiece // what waivers took off Rent
+}
+
+// rentWaiver is rent the owner let go (waivers.go). Month is the month it
+// starts coming off; applyWaivers says where the rest of a big one goes.
+type rentWaiver struct {
+	On     time.Time
+	Amount int64
+	Month  string // "2006-01"
+}
+
+// letGoPiece is the part of one waiver that came off one cycle.
+type letGoPiece struct {
+	StayID int64
+	On     time.Time
+	Amount int64
 }
 
 // ledgerStay is everything allocateRent needs about one stay.
@@ -63,8 +79,7 @@ type ledgerStay struct {
 	Credits []rentCredit
 	// AdvanceReturned is rent paid ahead and handed back at the settlement.
 	AdvanceReturned int64
-	// Waived is rent waived, by the month it came off (rent_waivers.for_month).
-	Waived map[string]int64
+	Waived          []rentWaiver
 }
 
 // maxAheadCycles bounds how far ahead an advance is spread, so a zero-rent
@@ -81,6 +96,64 @@ func roomOn(s insightStay, d time.Time) int64 {
 		}
 	}
 	return s.RoomID
+}
+
+// applyWaivers takes what was let go off the cycles it was owed for: its own
+// month first, then the months after it, oldest first, then the months before
+// it, latest first. A tenant still here is let off from their oldest unpaid
+// month on. A leaver's is dated the month they left, so it reaches back, and
+// since rent paid fills the oldest month first, those are the unpaid ones.
+// Two months owed and let go come off both, never both off one.
+func applyWaivers(stayID int64, cycles []rentCycle, waivers []rentWaiver) {
+	for _, w := range waivers {
+		left := w.Amount
+		take := func(i int) {
+			amount := min(left, cycles[i].Rent)
+			if amount <= 0 {
+				return
+			}
+			cycles[i].Rent -= amount
+			cycles[i].LetGo = append(cycles[i].LetGo, letGoPiece{StayID: stayID, On: dateOnly(w.On), Amount: amount})
+			left -= amount
+		}
+		for i := len(cycles) - 1; i >= 0; i-- {
+			if cycles[i].Month == w.Month {
+				take(i)
+			}
+		}
+		for i := range cycles {
+			if cycles[i].Month > w.Month {
+				take(i)
+			}
+		}
+		for i := len(cycles) - 1; i >= 0; i-- {
+			if cycles[i].Month < w.Month {
+				take(i)
+			}
+		}
+	}
+}
+
+// waiversOnRent leaves out the part of a leaver's waivers that was never
+// rent. notRent is how much of their settlement's shortfall was something
+// else (shortfallBesidesRent), and letting that go must not lower a month's
+// expected rent. Anything they pay goes to rent first, so it comes off here
+// first.
+//
+// paidAnyway is rent they paid after all of it was let go. Their months take
+// that much back, or money that did come would count as no month's rent.
+func waiversOnRent(waivers []rentWaiver, notRent, paidAnyway int64) []rentWaiver {
+	notRent += paidAnyway
+	var out []rentWaiver
+	for _, w := range waivers {
+		skip := min(notRent, w.Amount)
+		notRent -= skip
+		w.Amount -= skip
+		if w.Amount > 0 {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // allocateRent ticks off one stay's rent, oldest cycle first, with what had
@@ -110,26 +183,8 @@ func allocateRent(s ledgerStay, today time.Time) (pieces []rentPiece, billed []r
 		cycles = append(cycles, cycleAt(n))
 	}
 
-	// A waiver takes its month's rent off: Expected already shows that month
-	// without it. More than the month's rent (a leaver's whole shortfall,
-	// waived against the month they left) comes off the months before it,
-	// latest first.
-	months := make([]string, 0, len(s.Waived))
-	for m := range s.Waived {
-		months = append(months, m)
-	}
-	sort.Strings(months)
-	for _, m := range months {
-		left := s.Waived[m]
-		for i := len(cycles) - 1; i >= 0 && left > 0; i-- {
-			if cycles[i].Month > m {
-				continue
-			}
-			take := min(left, cycles[i].Rent)
-			cycles[i].Rent -= take
-			left -= take
-		}
-	}
+	// Expected already leaves out what was let go.
+	applyWaivers(s.StayID, cycles, s.Waived)
 	billed = append(billed, cycles...)
 
 	credits := append([]rentCredit(nil), s.Credits...)
@@ -220,6 +275,18 @@ func (l rentLedger) paidFor() map[string]int64 {
 	return out
 }
 
+// letGoFor is rent let go off each month's rent, keyed "2006-01". Insights and
+// the dashboard take it off that month's expected rent.
+func (l rentLedger) letGoFor() map[string]int64 {
+	out := map[string]int64{}
+	for _, c := range l.Billed {
+		for _, p := range c.LetGo {
+			out[c.Month] += p.Amount
+		}
+	}
+	return out
+}
+
 // paidShare is the rent billed in [from, today] and how much of it is paid,
 // the % on Insights' tile. Stay by stay, so one tenant's advance can never
 // make up for another's debt.
@@ -303,7 +370,7 @@ func (l rentLedger) otherMonths(month string, from, today time.Time) otherMonths
 }
 
 // monthEntries is one month's rent, line by line: every piece that paid it,
-// dated the day the money came.
+// dated the day the money came, and what was let go off it, dated that day.
 func (l rentLedger) monthEntries(month string) []MoneyEntry {
 	var out []MoneyEntry
 	for _, p := range l.Pieces {
@@ -316,6 +383,18 @@ func (l rentLedger) monthEntries(month string) []MoneyEntry {
 			OfPaise: p.Of, PaymentType: p.PaymentType, StayID: p.StayID,
 			TenantID: n.TenantID, TenantName: n.TenantName, RoomName: n.RoomName, BedName: n.BedName,
 		})
+	}
+	for _, c := range l.Billed {
+		if c.Month != month {
+			continue
+		}
+		for _, p := range c.LetGo {
+			n := l.names[p.StayID]
+			out = append(out, MoneyEntry{
+				Date: p.On.Format("2006-01-02"), Kind: "waived", AmountPaise: p.Amount, StayID: p.StayID,
+				TenantID: n.TenantID, TenantName: n.TenantName, RoomName: n.RoomName, BedName: n.BedName,
+			})
+		}
 	}
 	return out
 }
@@ -384,7 +463,7 @@ func loadRentLedger(db *sqlx.DB, ownerID int64, today time.Time) (*rentLedger, e
 
 	ledger := make([]ledgerStay, len(l.Stays))
 	for i, s := range l.Stays {
-		ledger[i] = ledgerStay{insightStay: s, Waived: map[string]int64{}}
+		ledger[i] = ledgerStay{insightStay: s}
 	}
 
 	var payments []struct {
@@ -393,9 +472,10 @@ func loadRentLedger(db *sqlx.DB, ownerID int64, today time.Time) (*rentLedger, e
 		On          time.Time `db:"payment_date"`
 		Amount      int64     `db:"amount"`
 		PaymentType *string   `db:"payment_type"`
+		RecordedAt  time.Time `db:"created_at"`
 	}
 	if err := db.Select(&payments, `
-		SELECT p.id, p.stay_id, p.payment_date, p.amount, p.payment_type::text AS payment_type
+		SELECT p.id, p.stay_id, p.payment_date, p.amount, p.payment_type::text AS payment_type, p.created_at
 		FROM payments p
 		WHERE p.stay_id = ANY($1) AND p.is_approved = true AND p.kind = 'rent'
 	`, pq.Array(ids)); err != nil {
@@ -411,12 +491,13 @@ func loadRentLedger(db *sqlx.DB, ownerID int64, today time.Time) (*rentLedger, e
 	// A settlement is dated the day they left (money.go). What the deposit
 	// paid off is a credit like a payment; rent handed back comes off.
 	var settled []struct {
-		StayID int64     `db:"stay_id"`
-		On     time.Time `db:"end_date"`
+		StayID    int64     `db:"stay_id"`
+		On        time.Time `db:"end_date"`
+		SettledAt time.Time `db:"created_at"`
 		settlementFlow
 	}
 	if err := db.Select(&settled, `
-		SELECT st.stay_id, s.end_date, '' AS month, 0 AS room_id,
+		SELECT st.stay_id, s.end_date, st.created_at, '' AS month, 0 AS room_id,
 		       st.deposit_paise, st.dues_paise, st.advance_returned_paise, st.refund_paise
 		FROM settlements st
 		JOIN stays s ON s.id = st.stay_id
@@ -424,8 +505,13 @@ func loadRentLedger(db *sqlx.DB, ownerID int64, today time.Time) (*rentLedger, e
 	`, pq.Array(ids)); err != nil {
 		return nil, err
 	}
+	notRent, shortfall := map[int64]int64{}, map[int64]int64{}
+	settledAt := map[int64]time.Time{}
 	for _, st := range settled {
 		i := index[st.StayID]
+		notRent[st.StayID] = shortfallBesidesRent(st.DepositPaise, st.DuesPaise, st.RefundPaise)
+		shortfall[st.StayID] = max(0, -st.RefundPaise)
+		settledAt[st.StayID] = st.SettledAt
 		if r := settlementRent(st.DepositPaise, st.DuesPaise); r > 0 {
 			ledger[i].Credits = append(ledger[i].Credits, rentCredit{On: st.On, Amount: r, Kind: "deposit_to_rent"})
 		}
@@ -433,20 +519,46 @@ func loadRentLedger(db *sqlx.DB, ownerID int64, today time.Time) (*rentLedger, e
 	}
 
 	var waived []struct {
-		StayID int64  `db:"stay_id"`
-		Month  string `db:"month"`
-		Amount int64  `db:"amount"`
+		StayID       int64     `db:"stay_id"`
+		On           time.Time `db:"created_at"`
+		Month        string    `db:"month"`
+		Amount       int64     `db:"amount"`
+		SinceSettled bool      `db:"since_settled"`
 	}
 	if err := db.Select(&waived, `
-		SELECT wv.stay_id, TO_CHAR(wv.for_month, 'YYYY-MM') AS month, SUM(wv.amount) AS amount
+		SELECT wv.stay_id, wv.created_at, TO_CHAR(wv.for_month, 'YYYY-MM') AS month, wv.amount,
+		       EXISTS (SELECT 1 FROM settlements st
+		               WHERE st.stay_id = wv.stay_id AND st.created_at < wv.created_at) AS since_settled
 		FROM rent_waivers wv
 		WHERE wv.stay_id = ANY($1)
-		GROUP BY 1, 2
+		ORDER BY wv.stay_id, wv.created_at, wv.id
 	`, pq.Array(ids)); err != nil {
 		return nil, err
 	}
+	sinceSettled := map[int64][]rentWaiver{}
 	for _, w := range waived {
-		ledger[index[w.StayID]].Waived[w.Month] += w.Amount
+		rw := rentWaiver{On: w.On, Amount: w.Amount, Month: w.Month}
+		if w.SinceSettled {
+			sinceSettled[w.StayID] = append(sinceSettled[w.StayID], rw)
+			continue
+		}
+		s := &ledger[index[w.StayID]]
+		s.Waived = append(s.Waived, rw)
+	}
+	paidSince := map[int64]int64{}
+	for _, p := range payments {
+		if at, ok := settledAt[p.StayID]; ok && p.RecordedAt.After(at) {
+			paidSince[p.StayID] += p.Amount
+		}
+	}
+	for stayID, ws := range sinceSettled {
+		var letGo int64
+		for _, w := range ws {
+			letGo += w.Amount
+		}
+		paidAnyway := max(0, paidSince[stayID]+letGo-shortfall[stayID])
+		s := &ledger[index[stayID]]
+		s.Waived = append(s.Waived, waiversOnRent(ws, notRent[stayID], paidAnyway)...)
 	}
 
 	for _, s := range ledger {

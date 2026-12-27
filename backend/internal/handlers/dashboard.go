@@ -347,14 +347,11 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 	}
 
 	revenue := computeRevenue(stayRows, collectedThisMonth, today)
-	// Rent waived off this month is not expected any more: the same figure
+	// Rent let go off this month is not expected any more: the same figure
 	// as Insights' row for this month.
-	waived, err := loadWaivedByMonth(h.db, ownerID, firstOfMonth, firstOfMonth.AddDate(0, 1, 0))
-	if err != nil {
-		return serverError(c, err, "failed to fetch waivers")
-	}
-	revenue.ExpectedThisMonth -= waived[firstOfMonth.Format("2006-01")]
-	revenue.DueThisMonth -= waived[firstOfMonth.Format("2006-01")]
+	letGo := ledger.letGoFor()[month]
+	revenue.ExpectedThisMonth -= letGo
+	revenue.DueThisMonth -= letGo
 	revenue.DepositsInThisMonth = thisMonth.DepositsIn
 	revenue.ReturnedThisMonth = thisMonth.Returned
 	revenue.NetInThisMonth = thisMonth.netIn()

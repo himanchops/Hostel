@@ -145,3 +145,18 @@ export function moveOutSettlement(
   const adjustments = [...lines, { label: CHANGED_LABEL, amount_paise: opts.finalRefund - proposed }];
   return { adjustments, proposed, refund: refundFor(depositPaise, duesPaise, 0, adjustments) };
 }
+
+/** The move-out sheet's question when they leave owing: will they pay it? */
+export type WillPay = "no" | "later" | "some";
+
+/**
+ * How much of what they owe is let go, given the answer. `willPayRupees` is
+ * the typed amount, read only for "some": more than nothing and less than all
+ * of it, or null, because the other two answers already say nothing and all.
+ */
+export function letGoFor(owedPaise: number, answer: WillPay, willPayRupees: string): number | null {
+  if (answer === "no") return owedPaise;
+  if (answer === "later") return 0;
+  const pays = parseRupees(willPayRupees);
+  return pays !== null && pays > 0 && pays < owedPaise ? owedPaise - pays : null;
+}

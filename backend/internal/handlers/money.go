@@ -68,6 +68,14 @@ func settlementRent(depositHeld, dues int64) int64 {
 	return depositHeld
 }
 
+// shortfallBesidesRent is how much of what a leaver was left owing was not
+// rent: a broken chair, or a figure the owner raised. Zero when the whole
+// shortfall is rent, or there is none.
+func shortfallBesidesRent(depositHeld, dues, refund int64) int64 {
+	unpaidRent := max(dues, 0) - settlementRent(depositHeld, dues)
+	return max(0, -refund-unpaidRent)
+}
+
 // settlementFlow is one settlement's contribution, keyed for both the monthly
 // series and the per-room table.
 type settlementFlow struct {

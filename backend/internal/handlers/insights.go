@@ -464,17 +464,14 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 	rentBilled, rentBilledPaid := ledger.paidShare(from, today)
 	ahead, aheadUntil := ledger.beyond(today.Format("2006-01"))
 
-	// A month's expected rent is less what was waived off that month, the
+	// A month's expected rent is less what was let go off that month, the
 	// same figure as the dashboard's "expected this month".
 	revenue := computeRevenueSeries(stays, ledger.paidFor(), money, today, months)
-	waivedByMonth, err := loadWaivedByMonth(h.db, ownerID, from, to)
-	if err != nil {
-		return serverError(c, err, "failed to load waivers")
-	}
+	letGo := ledger.letGoFor()
 	for i := range revenue {
-		revenue[i].ExpectedPaise -= waivedByMonth[revenue[i].Month]
-		revenue[i].DuePaise -= waivedByMonth[revenue[i].Month]
-		revenue[i].WaivedPaise = waivedByMonth[revenue[i].Month]
+		revenue[i].ExpectedPaise -= letGo[revenue[i].Month]
+		revenue[i].DuePaise -= letGo[revenue[i].Month]
+		revenue[i].WaivedPaise = letGo[revenue[i].Month]
 	}
 
 	return c.JSON(http.StatusOK, InsightsResponse{
@@ -503,7 +500,7 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 //	returned            money handed back at move-out
 //	deposit_to_rent     rent paid off from a held deposit; no money moved
 //	advance_returned    rent paid ahead, handed back; comes off rent collected
-//	let_go              rent the owner waived off this month; no money moved
+//	waived              rent the owner let go off this month; no money moved
 type MoneyEntry struct {
 	Date        string `json:"date"`
 	Kind        string `json:"kind"`
@@ -641,37 +638,11 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 		return serverError(c, err, "failed to load the month's settlements")
 	}
 
-	// Rent waived off this month, dated the day it was waived.
-	var waived []moneyEntryRow
-	err = h.db.Select(&waived, `
-		SELECT wv.created_at AS date, 'waived' AS kind, wv.amount,
-		       s.id AS stay_id, t.id AS tenant_id, t.name AS tenant_name,
-		       r.name AS room_name, b.name AS bed_name
-		FROM rent_waivers wv
-		JOIN stays s     ON s.id = wv.stay_id
-		JOIN tenants t   ON t.id = s.tenant_id
-		LEFT JOIN beds b ON b.id = s.bed_id
-		LEFT JOIN rooms r ON r.id = b.room_id
-		WHERE t.owner_id = $1
-		  AND wv.for_month >= $2
-		  AND wv.for_month <  $3
-	`, ownerID, start.Format("2006-01-02"), start.AddDate(0, 1, 0).Format("2006-01-02"))
-	if err != nil {
-		return serverError(c, err, "failed to load the month's waivers")
-	}
-
 	ledger, err := loadRentLedger(h.db, ownerID, today)
 	if err != nil {
 		return serverError(c, err, "failed to load the month's rent")
 	}
 	rentEntries := ledger.monthEntries(start.Format("2006-01"))
-	for _, w := range waived {
-		rentEntries = append(rentEntries, MoneyEntry{
-			Date: w.Date.Format("2006-01-02"), Kind: w.Kind, AmountPaise: w.AmountPaise,
-			StayID: w.StayID, TenantID: w.TenantID, TenantName: w.TenantName,
-			RoomName: w.RoomName, BedName: w.BedName,
-		})
-	}
 
 	entries := make([]MoneyEntry, 0, len(payments)+len(settled))
 	for _, p := range payments {

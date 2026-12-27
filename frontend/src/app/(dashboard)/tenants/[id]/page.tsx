@@ -363,7 +363,7 @@ function WaiverRow({ waiver: l, onOpen }: { waiver: Waiver; onOpen: (l: Waiver) 
       <td className="whitespace-nowrap py-2 tabular-nums text-stone-400">{formatDay(l.created_at)}</td>
       <td className="py-2 tabular-nums text-stone-500">
         <span className="whitespace-nowrap">{formatCurrency(l.amount)}</span>{" "}
-        <span className="whitespace-nowrap text-xs text-stone-400">waived</span>
+        <span className="whitespace-nowrap text-xs text-stone-400">let go</span>
       </td>
       <td className="py-2 text-stone-400">—</td>
       <td className="py-2 text-stone-400">{l.notes || "—"}</td>
@@ -371,7 +371,7 @@ function WaiverRow({ waiver: l, onOpen }: { waiver: Waiver; onOpen: (l: Waiver) 
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onOpen(l); }}
-          aria-label={`Open ${formatCurrency(l.amount)} waived on ${formatDay(l.created_at)}`}
+          aria-label={`Open ${formatCurrency(l.amount)} let go on ${formatDay(l.created_at)}`}
           className="-my-1.5 inline-flex h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 items-center justify-center rounded-lg text-stone-400 transition duration-150 ease-out hover:bg-stone-100 hover:text-stone-600"
         >
           <ChevronIcon className="h-4 w-4" />
@@ -564,6 +564,7 @@ export default function TenantDetailPage() {
           They stay moved out on {formatDay(stay.end_date!)}. Then use Settle the money to settle again,
           where you can also correct the day they left. Payments can be fixed too. Money you already handed back isn&apos;t taken back: count it when
           you settle again.
+          {(waivers[stay.id] ?? []).some((w) => !w.settled) && " What you let go is owed again."}
         </>
       ),
       confirmLabel: "Undo settlement",
@@ -795,7 +796,7 @@ export default function TenantDetailPage() {
                 onClick={() => setWaiving(true)}
                 className={`mt-1 text-xs font-medium text-stone-500 underline-offset-2 hover:text-stone-700 hover:underline ${TOUCH_LINK}`}
               >
-                Waive some of it…
+                Let some of it go…
               </button>
             )}
           </Card>
@@ -982,7 +983,7 @@ export default function TenantDetailPage() {
                       }`}>
                         {settlement.refund_paise >= 0
                           ? `${formatCurrency(settlement.refund_paise)} refunded`
-                          : `${formatCurrency(Math.abs(settlement.refund_paise))} recovered`}
+                          : `Left owing ${formatCurrency(-settlement.refund_paise)}`}
                       </p>
                     )}
                   </div>

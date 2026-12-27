@@ -14,7 +14,8 @@ import (
 	appMiddleware "github.com/winnow/hostel/internal/middleware"
 )
 
-// Rent the owner waived (migration 017): "they owe ₹10,000, we're letting
+// Rent the owner let go, a waiver in the code and "let go" on every screen
+// (migration 017): "they owe ₹10,000, we're letting
 // ₹2,000 go", in the owner's words. It is never a payment, so nothing that counts cash reads it.
 // What someone owes counts it the way a rent payment would: it covers their
 // oldest unpaid month first.
@@ -78,7 +79,8 @@ func NewWaiverHandler(db *sqlx.DB) *WaiverHandler {
 	return &WaiverHandler{db: db}
 }
 
-// forMonth is the month an amount waived comes off: for a settled stay, the
+// forMonth is the month an amount waived starts coming off (applyWaivers
+// spreads one bigger than the month): for a settled stay, the
 // month they left; otherwise the oldest month not yet covered by rent paid
 // and rent already waived.
 func forMonth(s staySummaryRow, today time.Time) time.Time {
@@ -132,7 +134,7 @@ func (h *WaiverHandler) Create(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse("invalid request body"))
 	}
 	if req.Amount <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse("Type how much to waive, like 1000."))
+		return c.JSON(http.StatusBadRequest, errorResponse("Type how much to let go, like 1000."))
 	}
 	notes := strings.TrimSpace(req.Notes)
 	if len([]rune(notes)) > maxWaiverNote {
@@ -158,7 +160,7 @@ func (h *WaiverHandler) Create(c echo.Context) error {
 	}
 	if req.Amount > owed {
 		return c.JSON(http.StatusBadRequest, errorResponse(fmt.Sprintf(
-			"They owe %s on this stay, so that's the most you can waive.", rupees(owed))))
+			"They owe %s on this stay, so that's the most you can let go.", rupees(owed))))
 	}
 
 	var notesArg *string
@@ -234,29 +236,6 @@ func (h *WaiverHandler) Delete(c echo.Context) error {
 		return serverError(c, err, "failed to take it back")
 	}
 	return c.JSON(http.StatusConflict, errorResponse("The settlement was worked out from this. Undo the settlement on the tenant's page to take it back."))
-}
-
-// loadWaivedByMonth is the rent waived per month in [from, to), keyed
-// "2006-01" by the month it comes off. Insights and the dashboard take it off
-// that month's expected rent.
-func loadWaivedByMonth(db *sqlx.DB, ownerID int64, from, to time.Time) (map[string]int64, error) {
-	var rows []struct {
-		Month  string `db:"month"`
-		Amount int64  `db:"amount"`
-	}
-	if err := db.Select(&rows,
-		`SELECT TO_CHAR(wv.for_month, 'YYYY-MM') AS month, SUM(wv.amount) AS amount
-		 FROM rent_waivers wv JOIN stays s ON s.id = wv.stay_id JOIN tenants t ON t.id = s.tenant_id
-		 WHERE t.owner_id = $1 AND wv.for_month >= $2 AND wv.for_month < $3
-		 GROUP BY 1`,
-		ownerID, from, to); err != nil {
-		return nil, err
-	}
-	out := make(map[string]int64, len(rows))
-	for _, r := range rows {
-		out[r.Month] = r.Amount
-	}
-	return out, nil
 }
 
 // rupees is "₹1,23,456", the Indian grouping the screens use, for a message.

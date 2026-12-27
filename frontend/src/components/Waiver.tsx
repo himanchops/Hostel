@@ -6,7 +6,7 @@ import { parseRupees } from "@/lib/settlement";
 import { Button, ChoiceList, Field, FormError, Input, Modal, useConfirm, useToast } from "@/components/ui";
 
 /**
- * Waiving some of what is owed (owner, Oct 2026): "they owe ₹10,000, we're
+ * Letting some of what is owed go (owner, Oct 2026): "they owe ₹10,000, we're
  * letting ₹2,000 go". Rare, so it is a quiet link under what they owe, never a button
  * beside Record payment. It is never a payment: what they owe goes down
  * everywhere, and Collected stays cash (migration 017).
@@ -38,7 +38,7 @@ export function WaiveDialog({
   const stay = owing.find((o) => o.stay_id === stayId) ?? null;
 
   // Opened afresh each time, on the stay that owes the most, with all of it
-  // filled in: the owner lowers it to what they are waiving.
+  // filled in: the owner lowers it to what they are letting go.
   useEffect(() => {
     if (!open) return;
     const most = [...owing].sort((a, b) => b.owed - a.owed)[0];
@@ -56,18 +56,18 @@ export function WaiveDialog({
     e.preventDefault();
     if (!stay) return;
     if (paise === null || paise <= 0) {
-      setError("Type how much to waive, like 1000.");
+      setError("Type how much to let go, like 1000.");
       return;
     }
     if (tooMuch) {
-      setError(`They owe ${formatCurrency(stay.owed)}, so that's the most you can waive.`);
+      setError(`They owe ${formatCurrency(stay.owed)}, so that's the most you can let go.`);
       return;
     }
     setError("");
     setSaving(true);
     try {
       const saved = await waiversApi.create(token, stay.stay_id, { amount: paise, notes: notes.trim() || undefined });
-      toast.success(`${formatCurrency(paise)} waived`);
+      toast.success(`${formatCurrency(paise)} let go`);
       onSaved(saved);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't save. Try again.");
@@ -77,7 +77,7 @@ export function WaiveDialog({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Waive some of it">
+    <Modal open={open} onClose={onClose} title="Let some of it go">
       <form onSubmit={save} className="space-y-4">
         <p className="text-sm text-stone-600">
           {first} won&apos;t owe it any more. It isn&apos;t a payment, so it doesn&apos;t count as collected.
@@ -113,7 +113,7 @@ export function WaiveDialog({
         {error && <FormError>{error}</FormError>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={saving} disabled={!stay}>{saving ? "Saving…" : "Waive"}</Button>
+          <Button type="submit" loading={saving} disabled={!stay}>{saving ? "Saving…" : "Let it go"}</Button>
         </div>
       </form>
     </Modal>
@@ -143,7 +143,7 @@ export function WaiverSheet({
 
   async function takeBack() {
     const ok = await confirm({
-      title: `Take back the ${formatCurrency(w.amount)} waiver?`,
+      title: `Take back the ${formatCurrency(w.amount)} you let go?`,
       message: "They'll owe it again.",
       confirmLabel: "Take back",
     });
@@ -163,7 +163,7 @@ export function WaiverSheet({
   }
 
   return (
-    <Modal open onClose={onClose} title={<span className="tabular-nums">{formatCurrency(w.amount)} waived · {formatDay(w.created_at)}</span>}>
+    <Modal open onClose={onClose} title={<span className="tabular-nums">{formatCurrency(w.amount)} let go · {formatDay(w.created_at)}</span>}>
       <div className="space-y-4">
         <p className="text-sm text-stone-600">
           Not a payment: it came off what they owed, and isn&apos;t counted as collected.
@@ -186,5 +186,5 @@ export function WaiverSheet({
 
 /** The ledger's word for it, muted beside real money. */
 export function waiverLabel(w: Waiver): string {
-  return `${formatCurrency(w.amount)} waived`;
+  return `${formatCurrency(w.amount)} let go`;
 }
