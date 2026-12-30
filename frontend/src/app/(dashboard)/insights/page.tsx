@@ -9,6 +9,7 @@ import {
   type RevenuePoint, type RoomInsight, type SpendLine,
 } from "@/lib/api";
 import { afterExpenses, monthLeft } from "@/lib/expenses";
+import { earnedIncludes, paymentMonths } from "@/lib/otherMonths";
 import { payMethodLabel } from "@/lib/payMethod";
 import { reportError } from "@/lib/reportError";
 import { BillReminders } from "@/components/BillReminders";
@@ -26,10 +27,11 @@ const RANGE_KEY = "insights:months";
 /**
  * Three questions about the same money (backend money.go). Rent measures each
  * month's rent against how much of it has been paid, whenever the money came
- * (rentmonths.go); All money is every rupee in, minus what went back, by the
- * day it arrived, which is what the bank and the cash drawer show together.
- * After expenses is what is the owner's to keep, less what the hostel cost
- * (expenses.go); a deposit still held is owed back, so it is not in it.
+ * (rentmonths.go); All money is what the month earned, by the day it came:
+ * rent for whichever month, plus deposits kept at move-out. After expenses
+ * starts from that same Earned and takes off what the hostel cost
+ * (expenses.go). A deposit still held is owed back, so it is in neither.
+ * What reached the bank and the cash drawer is All money's second tile.
  * The owner switches between them, so the page remembers the last one on
  * this device.
  */
@@ -39,35 +41,40 @@ const isView = (v: string | null): v is View => (VIEWS as readonly (string | nul
 /**
  * What each view counts, always on screen under the buttons. December's rent
  * and the money that came in during December are different figures, and
- * nothing said so (owner, Dec 2026). One line each; sums reconciling the two
- * were turned down as harder to follow than the figures.
+ * nothing said so (owner, Dec 2026). One line each. All money and After
+ * expenses share one Earned, because two totals for a month read as a mistake.
  */
 const VIEW_LINE: Record<View, string> = {
   rent: "Rent for each month, whenever it was paid.",
-  money: "All money from tenants, by the day it came in. Deposits included.",
-  expenses: "What you keep after costs. Deposits you hold aren\u2019t counted.",
+  money: "What you earned: all rent that came in, plus deposits you kept.",
+  expenses: "What you earned, minus what you spent.",
 };
 const VIEW_KEY = "insights:view";
 
 /**
  * Which lines of a month each view lists, so the lines add up to its row. The
  * Rent view's come from `rent_entries` (what paid the month's rent), All
- * money's from `entries` (what arrived in the month).
+ * money's from `entries` (what arrived in the month). Deposits taken and given
+ * back are listed there too, in grey and never added up: they are on the bank
+ * statement, but they aren't the owner's.
  */
 const VIEW_KINDS: Record<Exclude<View, "expenses">, MoneyEntryKind[]> = {
   rent: ["rent", "deposit_to_rent", "waived"],
-  money: ["rent", "deposit", "returned"],
+  money: ["rent", "advance_returned", "deposit_kept", "extra_returned", "deposit", "returned"],
 };
 
-const KIND: Record<MoneyEntryKind, { label: string; tone: BadgeTone; out: boolean; noMoney?: boolean }> = {
+/** `uncounted` lines are listed in grey and left out of the total. */
+const KIND: Record<MoneyEntryKind, { label: string; tone: BadgeTone; out: boolean; uncounted?: boolean }> = {
   rent: { label: "Rent", tone: "success", out: false },
-  deposit: { label: "Deposit", tone: "info", out: false },
-  returned: { label: "Returned", tone: "warning", out: true },
+  deposit: { label: "New deposit", tone: "neutral", out: false, uncounted: true },
+  returned: { label: "Deposit returned", tone: "neutral", out: true, uncounted: true },
+  deposit_kept: { label: "Deposit kept", tone: "info", out: false },
+  extra_returned: { label: "Extra handed back", tone: "warning", out: true },
   deposit_to_rent: { label: "Paid from deposit", tone: "neutral", out: false },
   advance_returned: { label: "Rent refunded", tone: "warning", out: true },
-  // Listed in the Rent view, never added up: no money moved. It is
-  // already out of the month's Expected figure (migration 017).
-  waived: { label: "Let go", tone: "neutral", out: false, noMoney: true },
+  // No money moved. It is already out of the month's Expected figure
+  // (migration 017).
+  waived: { label: "Let go", tone: "neutral", out: false, uncounted: true },
 };
 
 // Spelled out rather than left to toLocaleString, whose en-IN short September
@@ -228,7 +235,7 @@ export default function InsightsPage() {
   const revenue = firstActive === -1 ? [] : allMonths.slice(firstActive);
   const sum = (f: (r: RevenuePoint) => number) => revenue.reduce((s, r) => s + f(r), 0);
   const totalCollected = sum((r) => r.collected_paise);
-  const depositsNet = sum((r) => r.deposits_in_paise - r.deposit_returned_paise);
+  const keptTotal = sum((r) => r.kept_paise);
 
   const after = afterExpenses(revenue);
   const spending = data?.spending ?? [];
@@ -358,7 +365,7 @@ export default function InsightsPage() {
                 <Tile
                   label="Earned"
                   value={after.months > 0 ? signed(after.earned) : "—"}
-                  note={after.missing > 0 && after.months > 0 ? `in the same ${after.months === 1 ? "month" : `${after.months} months`}` : undefined}
+                  note={after.missing > 0 && after.months > 0 ? `only the ${after.months === 1 ? "month" : `${after.months} months`} with expenses entered` : undefined}
                 />
                 <Tile
                   label="Spent"
@@ -368,23 +375,23 @@ export default function InsightsPage() {
               </>
             ) : (
               <>
+                {/* The same Earned as After expenses, always. */}
                 <Tile
-                  label="Money in, net"
+                  label="Earned"
+                  value={signed(sum((r) => r.earned_paise))}
+                  note={`${signed(sum((r) => r.earned_paise - r.kept_paise))} rent${keptNote(keptTotal)}`}
+                />
+                {/* For checking against the bank, which knows nothing of
+                    whose money a deposit is. */}
+                <Tile
+                  label="Came into bank and cash"
                   value={signed(sum((r) => r.net_in_paise))}
-                  note="rent and deposits, minus what went back"
-                />
-                {/* Net, not "in": a month where people only left would read ₹0
-                    while ₹30,900 of deposits went back out. */}
-                <Tile
-                  label="Deposits, net"
-                  value={depositsNet > 0 ? `+${formatCurrency(depositsNet)}` : signed(depositsNet)}
-                  valueClassName={depositsNet < 0 ? "text-overdue-700" : undefined}
-                  note={`${formatCurrency(sum((r) => r.deposits_in_paise))} in · ${formatCurrency(sum((r) => r.deposit_returned_paise))} back`}
+                  note={cameInNote(sum((r) => r.rent_paid_paise), sum((r) => r.deposits_in_paise), sum((r) => r.returned_paise))}
                 />
                 <Tile
-                  label="Deposits you hold"
+                  label="Deposits you hold now"
                   value={formatCurrency(data.deposits_held_paise)}
-                  note="right now, owed back when people leave"
+                  note={depositsNote(months, sum((r) => r.deposits_in_paise), sum((r) => r.deposit_returned_paise), keptTotal)}
                 />
               </>
             )}
@@ -569,11 +576,11 @@ function MonthTable({ rows, view, token, ahead, saves, onExpense }: {
     }
   };
 
-  const cols = view === "rent" ? 3 : 5;
+  const cols = view === "rent" ? 3 : view === "expenses" ? 4 : 2;
   const th = "px-3 py-2 text-right font-medium first:pl-4 first:text-left last:pr-4";
   const td = "px-3 py-3 text-right tabular-nums first:pl-4 first:text-left last:pr-4";
-  // On a phone the three parts of the money view fold into a line under the
-  // net figure. Scrolling sideways would hide the one column that matters.
+  // On a phone what was earned and spent folds into a line under what was
+  // left. Scrolling sideways would hide the one column that matters.
   const part = "hidden sm:table-cell";
 
   return (
@@ -594,12 +601,7 @@ function MonthTable({ rows, view, token, ahead, saves, onExpense }: {
                 <th className={th}>Left</th>
               </>
             ) : (
-              <>
-                <th className={`${th} ${part}`}>Rent in</th>
-                <th className={`${th} ${part}`}>Deposits in</th>
-                <th className={`${th} ${part}`}>Returned</th>
-                <th className={th}>Net in</th>
-              </>
+              <th className={th}>Earned</th>
             )}
           </tr>
         </thead>
@@ -667,21 +669,7 @@ function MonthTable({ rows, view, token, ahead, saves, onExpense }: {
                   ) : view === "expenses" ? (
                     <ExpenseCells row={r} td={td} part={part} />
                   ) : (
-                    <>
-                      <td className={`${td} ${part} text-stone-600`}>{r.rent_paid_paise ? formatCurrency(r.rent_paid_paise) : "—"}</td>
-                      <td className={`${td} ${part} text-stone-600`}>{r.deposits_in_paise ? `+${formatCurrency(r.deposits_in_paise)}` : "—"}</td>
-                      <td className={`${td} ${part} text-stone-600`}>{r.returned_paise ? signed(-r.returned_paise) : "—"}</td>
-                      <td className={td}>
-                        <span className={`font-medium ${r.net_in_paise < 0 ? "text-overdue-700" : "text-stone-800"}`}>{signed(r.net_in_paise)}</span>
-                        <span className="block text-[11px] font-normal text-stone-400 sm:hidden">
-                          {[
-                            r.rent_paid_paise ? `${formatCurrency(r.rent_paid_paise)} rent` : "",
-                            r.deposits_in_paise ? `+${formatCurrency(r.deposits_in_paise)} dep.` : "",
-                            r.returned_paise ? `${signed(-r.returned_paise)} back` : "",
-                          ].filter(Boolean).join(" · ")}
-                        </span>
-                      </td>
-                    </>
+                    <EarnedCell row={r} td={td} />
                   )}
                 </tr>
                 {isOpen && (
@@ -703,6 +691,53 @@ function MonthTable({ rows, view, token, ahead, saves, onExpense }: {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** " + ₹14,000 deposits kept", or what was handed back beyond the deposit. Empty when neither. */
+function keptNote(kept: number): string {
+  if (kept === 0) return "";
+  return kept > 0 ? ` + ${formatCurrency(kept)} deposits kept` : ` − ${formatCurrency(-kept)} extra handed back`;
+}
+
+/** The sum behind "Came into bank and cash": "₹1,06,800 rent + ₹3,000 new deposits − ₹3,300 given back". */
+function cameInNote(rent: number, deposits: number, back: number): string {
+  return `${formatCurrency(rent)} rent`
+    + (deposits ? ` + ${formatCurrency(deposits)} new deposits` : "")
+    + (back ? ` − ${formatCurrency(back)} given back` : "");
+}
+
+/**
+ * The one place that says what happened to deposits: new ones raise what is
+ * held; ones given back and ones kept lower it.
+ */
+function depositsNote(months: number, added: number, back: number, kept: number): string {
+  const parts = [
+    added > 0 ? `${formatCurrency(added)} new` : "",
+    back > 0 ? `${formatCurrency(back)} given back` : "",
+    kept > 0 ? `${formatCurrency(kept)} kept` : "",
+  ].filter(Boolean);
+  const range = months === 1 ? "This month" : `These ${months} months`;
+  return parts.length ? `${range}: ${parts.join(" · ")}` : "owed back when people leave";
+}
+
+/** What the month earned, and under it anything in there besides its own rent. */
+function EarnedCell({ row: r, td }: { row: RevenuePoint; td: string }) {
+  const parts = earnedIncludes(r.kept_paise, r.other_months);
+  return (
+    <td className={td}>
+      <span className={`font-medium ${r.earned_paise < 0 ? "text-overdue-700" : "text-stone-800"}`}>{signed(r.earned_paise)}</span>
+      {parts.length > 0 && (
+        <span className="block text-[11px] text-stone-400">
+          {/* Breaks between the parts, never inside one. */}
+          {parts.map((p, i) => (
+            <Fragment key={p}>
+              <span className="whitespace-nowrap">{i === 0 ? "incl. " : ""}{p}{i < parts.length - 1 ? "," : ""}</span>{" "}
+            </Fragment>
+          ))}
+        </span>
+      )}
+    </td>
   );
 }
 
@@ -759,8 +794,7 @@ function MonthLines({
       </p>
     );
   }
-  // A waiver is listed but adds nothing: no money moved.
-  const value = (e: MoneyEntry) => (KIND[e.kind].noMoney ? 0 : KIND[e.kind].out ? -e.amount_paise : e.amount_paise);
+  const value = (e: MoneyEntry) => (KIND[e.kind].uncounted ? 0 : KIND[e.kind].out ? -e.amount_paise : e.amount_paise);
   const total = lines.reduce((s, e) => s + value(e), 0);
 
   // Newest first, whatever the kind: the order a bank statement is read in.
@@ -776,13 +810,14 @@ function MonthLines({
         {kinds.map((k) => {
           const of = lines.filter((e) => e.kind === k);
           if (of.length === 0) return null;
-          const sum = KIND[k].noMoney
+          const sum = KIND[k].uncounted
             ? of.reduce((s, e) => s + e.amount_paise, 0)
             : of.reduce((s, e) => s + value(e), 0);
           return (
             <span key={k} className="tabular-nums">
               {KIND[k].label} <span className="text-stone-400">×{of.length}</span>{" "}
-              <span className={KIND[k].noMoney ? "text-stone-400" : "font-medium text-stone-700"}>{signed(sum)}</span>
+              <span className={KIND[k].uncounted ? "text-stone-400" : "font-medium text-stone-700"}>{signed(sum)}</span>
+              {view === "money" && KIND[k].uncounted && <span className="text-stone-400"> not counted</span>}
             </span>
           );
         })}
@@ -802,7 +837,7 @@ function MonthLines({
           Close {monthName(row.month)}
         </button>
         <span className="tabular-nums">
-          {view === "rent" ? "Paid" : "Net in"}: <span className="font-semibold text-stone-800">{signed(total)}</span>
+          {view === "rent" ? "Paid" : "Earned"}: <span className="font-semibold text-stone-800">{signed(total)}</span>
         </span>
       </div>
     </div>
@@ -818,11 +853,11 @@ function ExpenseLines({ row, expenses, onExpense, onClose }: {
     <div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-500">
         <span className="tabular-nums">
-          Rent received <span className="font-medium text-stone-700">{signed(row.earned_paise - row.kept_paise)}</span>
+          Rent in <span className="font-medium text-stone-700">{signed(row.earned_paise - row.kept_paise)}</span>
         </span>
         {row.kept_paise !== 0 && (
           <span className="tabular-nums">
-            {row.kept_paise > 0 ? "Kept at move-out" : "Extra handed back at move-out"}{" "}
+            {row.kept_paise > 0 ? "Deposits kept" : "Extra handed back"}{" "}
             <span className="font-medium text-stone-700">{signed(row.kept_paise)}</span>
           </span>
         )}
@@ -874,15 +909,15 @@ function ExpenseLines({ row, expenses, onExpense, onClose }: {
 /**
  * `month` is set in the Rent view, where a line is rent for that month: one
  * that arrived in a later month was paid late, one from an earlier month was
- * paid ahead.
+ * paid ahead. In All money a line is a whole payment, tagged with any other
+ * month it was for.
  */
 function MoneyLine({ entry: e, month }: { entry: MoneyEntry; month?: string }) {
   const kind = KIND[e.kind];
   const arrived = e.date.slice(0, 7);
-  const timing = !month || e.kind === "waived" ? null
-    : arrived > month ? { label: "Paid late", tone: "warning" as BadgeTone }
-    : arrived < month ? { label: "Paid ahead", tone: "info" as BadgeTone }
-    : null;
+  const tags: { label: string; late: boolean }[] = !month ? paymentMonths(e.amount_paise, e.other_months)
+    : e.kind === "waived" || arrived === month ? []
+    : [arrived > month ? { label: "Paid late", late: true } : { label: "Paid ahead", late: false }];
   const place = [e.room_name, e.bed_name].filter(Boolean).join(" · ");
   // One row from sm up. On a phone, two: date, name and amount on top, and
   // the details under the name — `sm:contents` dissolves that second row's
@@ -900,12 +935,12 @@ function MoneyLine({ entry: e, month }: { entry: MoneyEntry; month?: string }) {
         </Link>
         {place && <span className="ml-2 hidden text-xs text-stone-400 sm:inline">{place}</span>}
       </span>
-      <span className={`text-right tabular-nums sm:order-last sm:w-24 ${kind.noMoney ? "text-stone-400" : kind.out ? "font-medium text-overdue-700" : "font-medium text-stone-800"}`}>
+      <span className={`text-right tabular-nums sm:order-last sm:w-24 ${kind.uncounted ? "text-stone-400" : kind.out ? "font-medium text-overdue-700" : "font-medium text-stone-800"}`}>
         {kind.out ? signed(-e.amount_paise) : formatCurrency(e.amount_paise)}
       </span>
       <span className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-400 sm:contents">
         <Badge tone={kind.tone}>{kind.label}</Badge>
-        {timing && <Badge tone={timing.tone}>{timing.label}</Badge>}
+        {tags.map((t) => <Badge key={t.label} tone={t.late ? "warning" : "info"}>{t.label}</Badge>)}
         <span className="sm:w-14">{payMethodLabel(e.payment_type)}</span>
         {e.of_paise ? <span className="whitespace-nowrap">part of {formatCurrency(e.of_paise)}</span> : null}
         {place && <span className="sm:hidden">{place}</span>}

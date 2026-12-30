@@ -80,8 +80,8 @@ test.describe("Expenses", () => {
     // Each view says what it counts, so two figures for one month aren't a puzzle.
     for (const [view, line] of [
       ["Rent", "Rent for each month, whenever it was paid."],
-      ["All money", "All money from tenants, by the day it came in. Deposits included."],
-      ["After expenses", "What you keep after costs. Deposits you hold aren’t counted."],
+      ["All money", "What you earned: all rent that came in, plus deposits you kept."],
+      ["After expenses", "What you earned, minus what you spent."],
     ]) {
       await page.getByRole("button", { name: view, exact: true }).tap();
       await expect(page.getByText(line)).toBeVisible();
@@ -119,14 +119,14 @@ test.describe("Expenses", () => {
     const row = (await get(request, auth, "/api/insights?months=1")).revenue[0];
     expect(row).toMatchObject({
       earned_paise: 1800000, kept_paise: 300000, spent_paise: 650000, expense_count: 2,
-      net_in_paise: 2300000, // All money is what it always was, deposit included
+      net_in_paise: 2300000, // what came in, the deposit still held included
     });
     await page.goto("/insights?view=expenses");
     await expect(page.getByText("₹11,500").first()).toBeVisible();
     await expect(page.getByText("most on Water, ₹4,000")).toBeVisible();
     await page.locator("tbody button").first().tap();
-    await expect(page.getByText("Rent received ₹15,000")).toBeVisible();
-    await expect(page.getByText("Kept at move-out ₹3,000")).toBeVisible();
+    await expect(page.getByText("Rent in ₹15,000")).toBeVisible();
+    await expect(page.getByText("Deposits kept ₹3,000")).toBeVisible();
 
     // The name is a button now, and tapping the line corrects it.
     await page.getByRole("button", { name: /^Open ₹2,500 for Painting/ }).tap();

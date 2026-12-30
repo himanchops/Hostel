@@ -102,12 +102,26 @@ func TestSettlementEntries_AddUpToTheMonth(t *testing.T) {
 	m := map[string]moneyMonth{}
 	addSettlementFlows(m, []settlementFlow{flowShort, flowCharged, flowAhead})
 	oct := m["2026-10"]
-	if sum["returned"] != oct.Returned || sum["deposit_to_rent"] != oct.DepositToRent ||
-		sum["advance_returned"] != oct.AdvanceReturned {
+	if sum["returned"] != oct.DepositReturned || sum["deposit_to_rent"] != oct.DepositToRent ||
+		sum["advance_returned"] != oct.AdvanceReturned || sum["deposit_kept"] != oct.kept() {
 		t.Errorf("lines %v do not add up to the month %+v", sum, oct)
 	}
-	if len(lines) != 4 {
-		t.Errorf("got %d lines, want 4: short → deposit_to_rent; charged → returned; ahead → advance_returned + returned", len(lines))
+	// All money: rent, less rent handed back, plus deposits kept, is Earned.
+	// The chair's ₹500 and the short leaver's ₹2,000 are the ones kept.
+	if got := oct.RentPaid - sum["advance_returned"] + sum["deposit_kept"] - sum["extra_returned"]; got != oct.earned() || sum["deposit_kept"] != 250000 {
+		t.Errorf("lines add up to %d with %d kept, want earned %d with 250000 kept", got, sum["deposit_kept"], oct.earned())
+	}
+	if len(lines) != 6 {
+		t.Errorf("got %d lines, want 6: short → deposit_to_rent + deposit_kept; charged → returned + deposit_kept; ahead → advance_returned + returned", len(lines))
+	}
+}
+
+// ₹700 more than the ₹3,000 deposit, handed back as goodwill: the extra is a
+// line of its own, and takes Earned below what rent brought in.
+func TestSettlementEntries_HandedBackMoreThanTheDeposit(t *testing.T) {
+	got := settlementEntries(moneyEntryRow{Date: date(2026, time.October, 2), DepositPaise: 300000, RefundPaise: 370000})
+	if len(got) != 2 || got[0].Kind != "returned" || got[1].Kind != "extra_returned" || got[1].AmountPaise != 70000 {
+		t.Errorf("got %+v, want returned then extra_returned of 70000", got)
 	}
 }
 

@@ -55,7 +55,8 @@ function phone(): string {
  * This month, then:
  *   billed     8,000 + 5,000 + 4,000 + 6,000             = ₹23,000
  *   rent       8,000 + 4,000 + 6,000 paid + 3,000 from B's deposit = ₹21,000 (91%)
- *   money      18,000 rent + 1,500 deposit − 2,500 returned       = ₹17,000
+ *   earned     18,000 rent + B's 3,000 deposit kept               = ₹21,000
+ *   came in    18,000 rent + 1,500 deposit − 2,500 returned       = ₹17,000
  *   held now   A's 2,000 + D's 1,500 (B and C are settled)        = ₹3,500
  */
 async function seedMonth(request: APIRequestContext, runId: string) {
@@ -148,44 +149,81 @@ test.describe("Insights", () => {
     await expect(page.getByText("Deposit", { exact: true })).toHaveCount(0);
   });
 
-  test("the all-money view nets deposits in against refunds out, and is remembered", async ({ page, request }) => {
+  test("all money says what was earned, the same figure as after expenses, and is remembered", async ({ page, request }) => {
     const { token } = await seedMonth(request, `${RUN_ID}-money`);
     await loginAs(page, token);
     await page.goto("/insights");
 
     await page.getByRole("button", { name: "All money" }).click();
     const row = monthRow(page, firstOf(0));
-    await expect(row).toContainText("₹18,000");
-    await expect(row).toContainText("+₹1,500");
-    await expect(row).toContainText("−₹2,500");
-    await expect(row).toContainText("₹17,000");
+    await expect(row.getByRole("cell")).toHaveText([monthName(firstOf(0)), /^₹21,000\s*incl\. ₹3,000 deposits kept/]);
 
-    await expect(page.getByText("Deposits you hold").locator("..")).toContainText("₹3,500");
-    // Net, not "in". Over the default 12 months: ₹9,000 of deposits came in
-    // (A, B, C, D) and C's ₹2,500 went back.
-    const net = page.getByText("Deposits, net").locator("..");
-    await expect(net).toContainText("+₹6,500");
-    await expect(net).toContainText("₹9,000 in · ₹2,500 back");
-    // This month alone, more went back than came in, and it says so.
+    // Everything that happened to deposits is in one box, for the range picked.
+    const held = page.getByText("Deposits you hold now").locator("..");
+    await expect(held).toContainText("₹3,500");
+    await expect(held).toContainText("These 12 months: ₹9,000 new · ₹2,500 given back · ₹3,000 kept");
     await page.getByRole("button", { name: "1m" }).click();
-    await expect(net).toContainText("−₹1,000");
-    await expect(net).toContainText("₹1,500 in · ₹2,500 back");
-    await page.getByRole("button", { name: "12m" }).click();
+    await expect(held).toContainText("₹3,500");
+    await expect(held).toContainText("This month: ₹1,500 new · ₹2,500 given back · ₹3,000 kept");
+    const earned = page.getByText("Earned", { exact: true }).first().locator("..");
+    await expect(earned).toContainText("₹21,000");
+    await expect(earned).toContainText("₹18,000 rent + ₹3,000 deposits kept");
+    // What the bank and the cash drawer show: D's deposit in, C's back out.
+    const cameIn = page.getByText("Came into bank and cash").locator("..");
+    await expect(cameIn).toContainText("₹17,000");
+    await expect(cameIn).toContainText("₹18,000 rent + ₹1,500 new deposits − ₹2,500 given back");
 
     await row.getByRole("button").click();
-    await expect(page.getByRole("listitem").filter({ hasText: "Returned" })).toContainText("−₹2,500");
+    const line = (label: string) => page.getByRole("listitem").filter({ hasText: label });
+    await expect(line("Deposit kept")).toContainText("Tenant Bravo");
+    await expect(line("Deposit kept")).toContainText("₹3,000");
+    // Deposits taken and given back are listed, and are not in the total.
+    await expect(line("New deposit")).toContainText("₹1,500");
+    await expect(line("Deposit returned")).toContainText("−₹2,500");
+    await expect(page.getByText("not counted")).toHaveCount(2);
+    await expect(page.getByText("Earned: ₹21,000")).toBeVisible();
     // Newest first, whatever the kind: the dates down the list never go up.
     const dates = await page.getByRole("listitem").evaluateAll((items) =>
       items.map((li) => li.firstElementChild?.textContent ?? ""));
     const day = (d: string) => Number(d.split(" ")[0]);
     expect(dates.map(day)).toEqual([...dates.map(day)].sort((a, b) => b - a));
-    await expect(page.getByText("Net in: ₹17,000")).toBeVisible();
-    // The deposit that paid rent moved no money, so it is not a line here.
-    await expect(page.getByRole("listitem").filter({ hasText: "Paid from deposit" })).toHaveCount(0);
+
+    // After expenses starts from the same figure (owner, Dec 2026).
+    await page.getByRole("button", { name: "After expenses" }).click();
+    await expect(row.getByRole("cell").nth(1)).toHaveText("₹21,000");
+    await page.getByRole("button", { name: "All money" }).click();
 
     // Opening the page again keeps the view the owner last used.
     await page.reload();
     await expect(page.getByRole("button", { name: "All money" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("rent that came in for another month says which", async ({ page, request }) => {
+    const { token } = await createOwner(request, `${RUN_ID}-late`);
+    const auth = { Authorization: `Bearer ${token}` };
+    const { bedId } = await createSiteRoomBed(request, token, `${RUN_ID}-late`);
+    const tenant = await createTenantViaApi(request, token, { name: "Late Payer", phone: phone() });
+    const stayRes = await request.post(`${BASE}/api/stays`, {
+      headers: auth,
+      data: { tenant_id: tenant.id, bed_id: bedId, rent_amount: 500000, deposit_amount: 0, rent_cycle: "monthly", start_date: isoDate(firstOf(-1)) },
+    });
+    expect(stayRes.ok()).toBeTruthy();
+    // Last month's ₹5,000 and ₹3,000 of this month's, in one go on the 1st.
+    const pay = await request.post(`${BASE}/api/stays/${(await stayRes.json()).id}/payments`, {
+      headers: auth, data: { amount: 800000, payment_type: "online", payment_date: isoDate(firstOf(0)) },
+    });
+    expect(pay.ok()).toBeTruthy();
+
+    await loginAs(page, token);
+    await page.goto("/insights");
+    const row = monthRow(page, firstOf(0));
+    await expect(row).toContainText("₹3,000"); // this month's own rent
+    await page.getByRole("button", { name: "All money" }).click();
+    const last = MONTHS[firstOf(-1).getUTCMonth()];
+    await expect(row).toContainText("₹8,000");
+    await expect(row.getByRole("cell").nth(1)).toContainText(`incl. ₹5,000 rent for ${last}`);
+    await row.getByRole("button").click();
+    await expect(page.getByRole("listitem")).toContainText(`₹5,000 for ${last}`);
   });
 
   test("the dashboard tile and the tenant page say where deposits went", async ({ page, request }) => {
@@ -430,7 +468,7 @@ test.describe("Insights", () => {
   /**
    * The bar chart this table replaced needed a sideways scroller at 375px and
    * drifted left on the iPad. The table must fit every screen the owner uses,
-   * with the figure that matters — net money in — on screen without scrolling.
+   * with the figure that matters — what was earned — on screen without scrolling.
    */
   for (const vp of [
     { name: "a 375px phone", width: 375, height: 812 },
@@ -455,7 +493,7 @@ test.describe("Insights", () => {
         expect(fit.right).toBeLessThanOrEqual(vp.width);
         expect(fit.scroll, `${view} table scrolls sideways`).toBeLessThanOrEqual(1);
       }
-      await expect(page.getByRole("columnheader", { name: "Net in" })).toBeVisible();
+      await expect(page.getByRole("columnheader", { name: "Earned" })).toBeVisible();
 
       expect(await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

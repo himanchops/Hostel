@@ -40,6 +40,7 @@ type rentCredit struct {
 // that cleared November and paid December is two pieces.
 type rentPiece struct {
 	StayID      int64
+	PaymentID   int64 // 0 for rent a deposit paid off
 	PaidOn      time.Time
 	Kind        string
 	Amount      int64
@@ -215,7 +216,7 @@ func allocateRent(s ledgerStay, today time.Time) (pieces []rentPiece, billed []r
 			}
 			take := min(left, room)
 			p := rentPiece{
-				StayID: s.StayID, PaidOn: dateOnly(c.On), Kind: c.Kind, Amount: take,
+				StayID: s.StayID, PaymentID: c.PaymentID, PaidOn: dateOnly(c.On), Kind: c.Kind, Amount: take,
 				PaymentType: c.PaymentType, Month: cycles[at].Month, CycleStart: cycles[at].Start,
 				RoomID: roomOn(s.insightStay, cycles[at].Start),
 			}
@@ -345,28 +346,48 @@ type otherMonths struct {
 
 func (l rentLedger) otherMonths(month string, from, today time.Time) otherMonths {
 	var o otherMonths
-	span := func(lo, hi *string, m string) {
-		if *lo == "" || m < *lo {
-			*lo = m
-		}
-		if m > *hi {
-			*hi = m
-		}
-	}
 	for _, p := range l.Pieces {
-		if p.Kind != "rent" || p.PaidOn.Before(from) || p.PaidOn.After(today) {
-			continue
-		}
-		switch {
-		case p.Month < month:
-			o.LatePaise += p.Amount
-			span(&o.LateFrom, &o.LateTo, p.Month)
-		case p.Month > month:
-			o.AheadPaise += p.Amount
-			span(&o.AheadFrom, &o.AheadTo, p.Month)
+		if p.Kind == "rent" && !p.PaidOn.Before(from) && !p.PaidOn.After(today) {
+			o.add(month, p)
 		}
 	}
 	return o
+}
+
+// otherMonthsByPayment is the same split for each payment that arrived in
+// [from, to], keyed by payment id: what a line of All money says it was for.
+// A payment wholly for `month` is absent.
+func (l rentLedger) otherMonthsByPayment(month string, from, to time.Time) map[int64]otherMonths {
+	out := map[int64]otherMonths{}
+	for _, p := range l.Pieces {
+		if p.Kind != "rent" || p.Month == month || p.PaidOn.Before(from) || p.PaidOn.After(to) {
+			continue
+		}
+		o := out[p.PaymentID]
+		o.add(month, p)
+		out[p.PaymentID] = o
+	}
+	return out
+}
+
+// add counts a piece that paid a month other than `month`.
+func (o *otherMonths) add(month string, p rentPiece) {
+	span := func(lo, hi *string) {
+		if *lo == "" || p.Month < *lo {
+			*lo = p.Month
+		}
+		if p.Month > *hi {
+			*hi = p.Month
+		}
+	}
+	switch {
+	case p.Month < month:
+		o.LatePaise += p.Amount
+		span(&o.LateFrom, &o.LateTo)
+	case p.Month > month:
+		o.AheadPaise += p.Amount
+		span(&o.AheadFrom, &o.AheadTo)
+	}
 }
 
 // monthEntries is one month's rent, line by line: every piece that paid it,

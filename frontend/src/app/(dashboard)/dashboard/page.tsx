@@ -8,9 +8,9 @@ import {
   paymentsBoardApi,
   DashboardData,
   formatCurrency,
-  type OtherMonths,
 } from "@/lib/api";
 import { departureFacts, dueSoon, localToday } from "@/lib/due";
+import { otherMonthLines } from "@/lib/otherMonths";
 import { payMethodLabel } from "@/lib/payMethod";
 import { reportError } from "@/lib/reportError";
 import { ExpenseSheet } from "@/components/ExpenseSheet";
@@ -429,26 +429,10 @@ function PeekList({
   );
 }
 
-const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LONG_MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-
-/** "Nov" or "Oct–Nov", from "2026-10" and "2026-11". */
-function monthRange(from?: string, to?: string): string {
-  const short = (m: string) => SHORT_MONTHS[Number(m.slice(5, 7)) - 1];
-  if (!from) return "";
-  return !to || to === from ? short(from) : `${short(from)}–${short(to)}`;
-}
-
-/** A line each for late rent and rent paid ahead that came in this month; none when there was none. */
-function otherMonthLines(o: OtherMonths): string[] {
-  return [
-    o.late_paise > 0 ? `+${formatCurrency(o.late_paise)} late rent for ${monthRange(o.late_from, o.late_to)}` : "",
-    o.ahead_paise > 0 ? `+${formatCurrency(o.ahead_paise)} paid ahead for ${monthRange(o.ahead_from, o.ahead_to)}` : "",
-  ].filter(Boolean);
-}
 
 function StatCard({
   label,
