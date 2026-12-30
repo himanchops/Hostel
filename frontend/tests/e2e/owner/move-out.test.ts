@@ -146,6 +146,33 @@ test.describe("Moving out", () => {
     await expect(sheet.getByLabel("Hand back (₹)")).toHaveValue("10000");
   });
 
+  test("no deposit switch when the rent owed uses all of it", async ({ page, request }) => {
+    // ₹13,000 owed takes the whole ₹10,000: nothing to give back or keep.
+    const { token, tenant } = await seed(request, `${RUN_ID}-usedup`, { notice: "in time", months: 1 });
+    await loginAs(page, token);
+    await page.goto(`/tenants/${tenant.id}`);
+    await page.getByRole("button", { name: "Move out" }).tap();
+
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Ravi still owes")).toBeVisible();
+    await expect(sheet.getByText("₹3,000", { exact: true })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Give it back" })).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "Keep it" })).toHaveCount(0);
+  });
+
+  test("the deposit switch decides what is left after the rent owed", async ({ page, request }) => {
+    // ₹6,500 owed leaves ₹3,500 of the ₹10,000.
+    const { token, tenant } = await seed(request, `${RUN_ID}-left`, { notice: "in time", months: 2 });
+    await loginAs(page, token);
+    await page.goto(`/tenants/${tenant.id}`);
+    await page.getByRole("button", { name: "Move out" }).tap();
+
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByLabel("Hand back (₹)")).toHaveValue("3500");
+    await sheet.getByRole("button", { name: "Keep it" }).tap();
+    await expect(sheet.getByLabel("Hand back (₹)")).toHaveValue("0");
+  });
+
   test("rent paid for after they leave is kept", async ({ page, request }) => {
     const { token, auth, tenant } = await seed(request, `${RUN_ID}-ahead`, { notice: "in time", months: 5 });
     await loginAs(page, token);
