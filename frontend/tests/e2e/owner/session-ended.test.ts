@@ -51,7 +51,10 @@ test.describe("When the session ends", () => {
     await loginAs(page, token);
     await page.goto("/tenants");
     // Signed in and settled before the session is revoked underneath it.
+    // The heading shows while the page is still asking for its data, and one of
+    // those requests finding out first puts the dialog over the link below.
     await expect(page.getByRole("heading", { name: "Tenants" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
     await request.post(`${BASE}/api/me/sign-out-everywhere`, { headers: { Authorization: `Bearer ${token}` } });
 
     // Moving within the app — not a reload, which is a cold start and goes

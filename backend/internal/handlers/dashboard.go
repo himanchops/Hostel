@@ -77,6 +77,9 @@ type AlertsSummary struct {
 	// overstay and leave early — so this is the queue of questions only the
 	// owner can answer.
 	DeparturesDue int `json:"departures_due"`
+	// BillsDue is monthly bills due within a week, or late, and not entered
+	// yet (bills.go).
+	BillsDue int `json:"bills_due"`
 }
 
 type VacatingTenant struct {
@@ -234,7 +237,9 @@ func collectedWindow(today time.Time) (from, until time.Time) {
 
 func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 	ownerID := appMiddleware.GetOwnerID(c)
-	today := time.Now().Truncate(24 * time.Hour)
+	// The date alone, as Insights takes it. Truncate kept the server's zone, so
+	// on a laptop in India the month's last day fell outside the month.
+	today := dateOnly(time.Now())
 
 	// 1. Occupancy per site
 	type siteOccRow struct {
@@ -386,6 +391,15 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 		return serverError(c, err, "failed to fetch alerts")
 	}
 
+	bills, err := loadMonthlyBills(h.db, ownerID)
+	if err != nil {
+		return serverError(c, err, "failed to fetch monthly bills")
+	}
+	billsDue, err := loadDueBills(h.db, ownerID, bills, time.Now().In(indiaTime))
+	if err != nil {
+		return serverError(c, err, "failed to work out which bills are due")
+	}
+
 	// 5. Vacating soon
 	type vacatingRow struct {
 		StayID          int64          `db:"stay_id"`
@@ -533,6 +547,7 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 			PendingTenants:  pendingTenants,
 			PendingPayments: pendingPayments,
 			DeparturesDue:   departuresDue,
+			BillsDue:        len(billsDue),
 		},
 		VacatingSoon:            vacating,
 		RecentPayments:          recent,

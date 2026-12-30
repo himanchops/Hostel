@@ -830,6 +830,8 @@ export interface AlertsSummary {
   pending_payments: number;
   /** Expected departures that have passed with nobody confirming either way. */
   departures_due: number;
+  /** Monthly bills due within the week, or late, and not entered yet. */
+  bills_due: number;
 }
 
 export interface VacatingTenant {
@@ -971,6 +973,13 @@ export interface RevenuePoint {
   deposit_returned_paise: number;
   deposit_to_rent_paise: number;
   advance_returned_paise: number;
+  /** The owner's to keep: rent as it arrived, plus kept_paise. Deposits still held are left out. */
+  earned_paise: number;
+  /** The part of earned_paise kept at move-out. Below zero when a leaver was handed extra. */
+  kept_paise: number;
+  spent_paise: number;
+  /** 0 means nothing was entered, not that nothing was spent. */
+  expense_count: number;
 }
 
 /** Occupancy measured in bed-nights, so a mid-month move-in counts as a fraction. */
@@ -1012,6 +1021,8 @@ export interface InsightsData {
   rooms: RoomInsight[];
   /** Held right now, not over the window: owed back at move-out. */
   deposits_held_paise: number;
+  /** The range's expenses by what they were for, biggest first. */
+  spending: SpendLine[];
 }
 
 /**
@@ -1044,6 +1055,8 @@ export interface MonthDetail {
   entries: MoneyEntry[];
   /** What paid this month's rent, whenever it came, and what was waived: the Rent view. */
   rent_entries: MoneyEntry[];
+  /** What was spent, newest first: the After expenses view. */
+  expenses: Expense[];
 }
 
 export const insightsApi = {
@@ -1051,6 +1064,66 @@ export const insightsApi = {
     request<InsightsData>(`/api/insights?months=${months}`, {}, token),
   month: (token: string, month: string) =>
     request<MonthDetail>(`/api/insights/months/${month}`, {}, token),
+};
+
+// ─── Expenses ────────────────────────────────────────────────────────────────
+
+/** Something the owner paid for (migration 019). */
+export interface Expense {
+  id: number;
+  name: string;    // "Electricity", or the owner's own words
+  amount: number;  // paise
+  paid_on: string; // "2026-12-20"
+  notes?: string;
+}
+
+export interface SpendLine {
+  name: string;
+  amount_paise: number;
+  count: number;
+}
+
+/** A monthly bill to enter now. The backend works out which month (bills.go). */
+export interface DueBill {
+  id: number;
+  name: string;
+  month: string;      // "2027-01"
+  due_date: string;   // "2027-01-20"
+  last_paise: number; // 0 when there is no last time
+}
+
+export interface ExpenseForm {
+  names: string[]; // the app's own
+  own: string[];   // the owner's, latest used first, less those removed
+  bills: { id: number; name: string; due_day: number }[];
+  due: DueBill[];
+}
+
+export interface ExpenseInput {
+  name: string;
+  amount: number;
+  paid_on: string;
+  notes?: string;
+  /** Left out, the monthly reminder stays as it is. */
+  monthly?: boolean;
+  due_day?: number;
+}
+
+export const expensesApi = {
+  form: (token: string) => request<ExpenseForm>("/api/expenses/form", {}, token),
+  create: (token: string, data: ExpenseInput) =>
+    request<Expense>("/api/expenses", { method: "POST", body: JSON.stringify(data) }, token),
+  update: (token: string, id: number, data: ExpenseInput) =>
+    request<Expense>(`/api/expenses/${id}`, { method: "PUT", body: JSON.stringify(data) }, token),
+  delete: (token: string, id: number) => request<void>(`/api/expenses/${id}`, { method: "DELETE" }, token),
+  /** Takes one of the owner's own names off the form's buttons. Its expenses stay. */
+  hideName: (token: string, name: string) =>
+    request<void>("/api/expenses/hide-name", { method: "POST", body: JSON.stringify({ name }) }, token),
+  /** There was no bill that month. */
+  skipBill: (token: string, billId: number, month: string) =>
+    request<void>(`/api/bills/${billId}/skip`, { method: "POST", body: JSON.stringify({ month }) }, token),
+  /** No more reminders. What was entered stays. */
+  stopBill: (token: string, billId: number) => request<void>(`/api/bills/${billId}`, { method: "DELETE" }, token),
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

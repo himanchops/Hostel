@@ -31,6 +31,7 @@ export { ToastProvider, useToast } from "./Toast";
 export { Meter } from "./Meter";
 export { SegmentedControl } from "./SegmentedControl";
 export { ChoiceList } from "./ChoiceList";
+export { ChipGroup } from "./ChipGroup";
 export { Collapsible } from "./Collapsible";
 export { InfoTip } from "./InfoTip";
 export { WithHelp } from "./WithHelp";

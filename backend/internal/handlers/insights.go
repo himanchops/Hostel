@@ -37,6 +37,13 @@ type RevenuePoint struct {
 	// WaivedPaise is rent the owner waived off this month (waivers.go), already
 	// taken out of ExpectedPaise.
 	WaivedPaise int64 `json:"waived_paise"`
+	// The After expenses view: what was earned (moneyMonth.earned), the part
+	// of it kept at move-out, and what was spent (expenses.go). Zero expenses
+	// means nothing was entered, which the page says instead of a profit.
+	EarnedPaise  int64 `json:"earned_paise"`
+	KeptPaise    int64 `json:"kept_paise"`
+	SpentPaise   int64 `json:"spent_paise"`
+	ExpenseCount int   `json:"expense_count"`
 	moneyMonth
 }
 
@@ -247,6 +254,8 @@ func computeRevenueSeries(stays []insightStay, paid map[string]int64, money map[
 			DuePaise:       due,
 			CollectedPaise: paid[key],
 			NetInPaise:     m.netIn(),
+			EarnedPaise:    m.earned(),
+			KeptPaise:      m.kept(),
 			moneyMonth:     m,
 		})
 	}
@@ -390,6 +399,8 @@ type InsightsResponse struct {
 	// it is owed back at move-out, so it is the one figure on the page that
 	// is not the owner's to spend.
 	DepositsHeldPaise int64 `json:"deposits_held_paise"`
+	// Spending is the range's expenses by what they were for, biggest first.
+	Spending []SpendLine `json:"spending"`
 }
 
 const (
@@ -474,6 +485,19 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 		revenue[i].WaivedPaise = letGo[revenue[i].Month]
 	}
 
+	// To the end of the month under way, not tomorrow: an expense can't be
+	// dated ahead, and just after midnight in India the owner's today is
+	// already the server's tomorrow.
+	expenses, err := loadExpenses(h.db, ownerID, from, monthStart(today).AddDate(0, 1, 0))
+	if err != nil {
+		return serverError(c, err, "failed to load expenses")
+	}
+	spent := spendByMonth(expenses)
+	for i := range revenue {
+		m := spent[revenue[i].Month]
+		revenue[i].SpentPaise, revenue[i].ExpenseCount = m.Spent, m.Count
+	}
+
 	return c.JSON(http.StatusOK, InsightsResponse{
 		Months:    months,
 		FromDate:  from.Format("2006-01-02"),
@@ -487,6 +511,7 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 		AheadPaise:        ahead,
 		AheadUntil:        aheadUntil,
 		DepositsHeldPaise: depositsHeld,
+		Spending:          spendByName(expenses),
 	})
 }
 
@@ -528,6 +553,8 @@ type MonthDetail struct {
 	// (rentmonths.go), and what was waived off it: the Rent view. Its lines
 	// add up to the month's Collected.
 	RentEntries []MoneyEntry `json:"rent_entries"`
+	// Expenses is what was spent, newest first: the After expenses view.
+	Expenses []Expense `json:"expenses"`
 }
 
 type moneyEntryRow struct {
@@ -659,6 +686,11 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 	newestFirst(entries)
 	newestFirst(rentEntries)
 
+	expenses, err := loadExpenses(h.db, ownerID, start, start.AddDate(0, 1, 0))
+	if err != nil {
+		return serverError(c, err, "failed to load the month's expenses")
+	}
+
 	return c.JSON(http.StatusOK, MonthDetail{
 		Month:       start.Format("2006-01"),
 		Label:       start.Format("Jan 2006"),
@@ -666,6 +698,7 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 		ToDate:      end.AddDate(0, 0, -1).Format("2006-01-02"),
 		Entries:     entries,
 		RentEntries: rentEntries,
+		Expenses:    expenses,
 	})
 }
 

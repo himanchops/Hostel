@@ -42,6 +42,7 @@ type moneyMonth struct {
 	DepositReturned int64 `json:"deposit_returned_paise"` // the deposit part of Returned
 	DepositToRent   int64 `json:"deposit_to_rent_paise"`  // rent a deposit covered at settlement
 	AdvanceReturned int64 `json:"advance_returned_paise"` // rent paid ahead, handed back at settlement
+	DepositSettled  int64 `json:"-"`                      // deposits held by the stays settled this month
 }
 
 // netIn answers the money question: everything that arrived, less everything
@@ -49,6 +50,21 @@ type moneyMonth struct {
 // and that is the truth.
 func (m moneyMonth) netIn() int64 {
 	return m.RentPaid + m.DepositsIn - m.Returned
+}
+
+// earned is what the month brought in that is the owner's to keep: rent as it
+// arrived, less rent handed back, plus what was kept at move-out. A deposit
+// still held is left out, because it is owed back. It is netIn less the change
+// in deposits held, so the two views never tell different stories.
+func (m moneyMonth) earned() int64 {
+	return m.RentPaid + m.DepositSettled - m.Returned
+}
+
+// kept is the part of earned that isn't rent: a deposit put toward unpaid
+// rent, held back for damage, or forfeited for leaving without notice. It is
+// negative when a leaver was handed more than they had paid.
+func (m moneyMonth) kept() int64 {
+	return m.earned() - (m.RentPaid - m.AdvanceReturned)
 }
 
 // settlementRent is how much of a leaver's outstanding rent their deposit
@@ -173,6 +189,7 @@ func addSettlementFlows(out map[string]moneyMonth, flows []settlementFlow) {
 		m.DepositReturned += f.depositReturned()
 		m.DepositToRent += settlementRent(f.DepositPaise, f.DuesPaise)
 		m.AdvanceReturned += f.AdvanceReturned
+		m.DepositSettled += f.DepositPaise
 		out[f.Month] = m
 	}
 }
