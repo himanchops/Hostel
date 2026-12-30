@@ -224,7 +224,9 @@ Key conventions to carry forward:
   `moveOutSettlement` (`lib/settlement.ts`):
   - rent is never refunded (`advance_returned_paise` 0)
   - the deposit comes back only to someone who gave notice by the start of
-    their last rent month (`noticeBy`, `handlers/settlements.go`)
+    their last rent month (`noticeBy`, `handlers/settlements.go`), and only
+    what is left after rent owed. With nothing left, the Give it back / Keep
+    it switch is hidden, because it would change nothing
   - the owner can type over an amount handed back, recorded as a "Changed by
     you" line so the settlement still adds up
   - someone who leaves owing has no box, only "Will they pay it?", with "No"

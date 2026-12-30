@@ -2644,7 +2644,9 @@ labelled "Move out" on the tenant page and in the grid's bed panel. It reads
 bottom:
 1. **Leaving on**: Today, the date their notice gave (once it has passed), or
    another day.
-2. **Deposit**: one line saying why, then Give it back / Keep it.
+2. **Deposit**: one line saying why, then Give it back / Keep it. The switch
+   is hidden when rent owed uses up the whole deposit (Dec 2026): it did
+   nothing then, and read as broken.
    - "Gave notice 1 Oct, in time."
    - "Gave notice 12 Oct, less than a month before leaving (due by 1 Oct)."
      The deposit still comes back by default; the line is there so he can

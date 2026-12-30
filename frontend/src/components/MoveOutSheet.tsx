@@ -384,7 +384,10 @@ export function MoveOutSheet({
                 />
               </Field>
             )}
-            {preview.deposit_paise > 0 && (
+            {/* Rent owed comes out of the deposit first, so the switch only
+                decides what is left. With nothing left it would do nothing
+                (owner, Dec 2026), and the sum below says where it went. */}
+            {preview.deposit_paise > Math.max(preview.dues_paise, 0) && (
               <SegmentedControl<"back" | "keep">
                 ariaLabel="Deposit"
                 value={returnDeposit ? "back" : "keep"}
