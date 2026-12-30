@@ -461,6 +461,43 @@ def main():
           "notes": "Paid by UPI this morning — screenshot to follow"},
          token=t_auth["token"])
 
+    # EXPENSES, for Insights -> After expenses. Eight months of running costs
+    # with one left blank, so "no expenses entered" shows, and painting
+    # typed in under Other.
+    #
+    # Due days hang off today, so whenever this runs one bill is late
+    # (electricity) and one is due in the next few days (wages).
+    progress("expenses and monthly bills")
+
+    def spend(name, amount, when, notes=None, due=None):
+        if when > TODAY.isoformat():
+            return
+        api("POST", "/api/expenses", {
+            "name": name, "amount": amount, "paid_on": when, "notes": notes,
+            **({"monthly": True, "due_day": due} if due else {}),
+        })
+
+    def monthly(name, last_due, amounts, notes=None):
+        """One bill a month, newest first, back from the last one paid."""
+        n = (TODAY.year - last_due.year) * 12 + TODAY.month - last_due.month
+        rows = [(months_ago(n + i, last_due.day), a) for i, a in enumerate(amounts) if a]
+        for i, (when, amount) in enumerate(reversed(rows)):
+            spend(name, amount, when, notes, due=last_due.day if i == len(rows) - 1 else None)
+
+    def a_month_before(d):
+        return (d.replace(day=1) - timedelta(days=1)).replace(day=min(d.day, 28))
+
+    monthly("Electricity", a_month_before(TODAY - timedelta(days=8)),
+            [1640000, 1515000, None, 1890000, 2130000, 1985000, 1720000])
+    monthly("Staff", a_month_before(TODAY + timedelta(days=3)),
+            [2400000, 2400000, None, 2400000, 2200000, 2200000, 2200000], "Caretaker and cook")
+    for n in (0, 1, 3, 4, 5, 6):
+        spend("Cleaning", 350000, months_ago(n, 6), "Bathrooms, twice a week")
+        spend("Water", 90000, months_ago(n, 4), "Two tankers")
+        spend("Internet", 90000, months_ago(n, 5))
+    spend("Painting", 3800000, months_ago(3, 12), "3 rooms")
+    spend("Painting", 2400000, months_ago(1, 21), "Ground floor")
+
     total_beds = len(beds)
     print(f"""
 Seeded. Nothing else in the database was touched — data is owner-scoped,
@@ -483,6 +520,9 @@ so this owner sees only what was just created.
   Insights: occupancy climbs, dips as tenants leave, and recovers. Room 101
   is never empty; Room 102/1L turns over three times; HSR Room 3 is never
   let at all and should read 0% on the per-room table.
+
+  After expenses: what was spent, painting twice, a month with nothing entered,
+  one monthly bill late and one due in the next few days.
 """)
 
 

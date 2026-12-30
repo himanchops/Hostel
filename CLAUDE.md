@@ -181,6 +181,15 @@ Key conventions to carry forward:
   - "Net in" is money: every approved payment of both kinds, less refunds,
     by the day it arrived, through `loadMoneyByMonth`. Settlements are dated
     on the stay's `end_date`, never `created_at`.
+- **Expenses are a third question, and nothing about rent reads them**
+  (migration 019, `handlers/expenses.go`, `bills.go`). Insights → After
+  expenses is `moneyMonth.earned()` less what was spent. Earned leaves out a
+  deposit still held and counts one kept at move-out, so it always equals net
+  in less the change in deposits held. A month with no expenses entered is
+  unknown, never profit: show no "left" figure for it and leave it out of
+  totals (`afterExpenses`, `lib/expenses.ts`). A monthly bill only reminds and
+  never enters an amount; which months are paid is worked out from the
+  expenses by `openMonth`, never stored.
 - **"Expected" is the whole month; "due" is what has fallen due by today**
   (Nov 2026). Insights' `expected_paise` and the dashboard's
   `expected_this_month` count every rent day in the month, including those

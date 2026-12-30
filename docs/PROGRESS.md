@@ -4430,6 +4430,56 @@ connection, and every retry sent the same dead file._
 
 ---
 
+## Expenses, and what is left after them ✅
+_Dec 2026. The owner had been paying for paint, lights, wiring and cleaning,
+and the app could say what came in but not what he kept. Migration 019._
+
+- **After expenses is a third view in Insights**, beside Rent and All money,
+  which are unchanged. Each month: earned, spent, left.
+  Opening a month lists its expenses, and tapping one corrects or deletes it.
+  "Where it went" adds the range up by what it was for. There is no seventh
+  tab; "Add expense" is on the dashboard and in this view, the same sheet
+  (`ExpenseSheet`).
+- **Earned is money that is his to keep** (`moneyMonth.earned`): rent as it
+  arrived, less rent handed back, plus what was kept at move-out. A deposit
+  still held is left out. It always equals Net in less the change in deposits
+  held, and a unit test says so.
+- **It is for one of five things or the owner's own words**: Electricity,
+  Water, Internet, Staff, Cleaning, and Other. Repairs and a separate Upgrades
+  total were built and taken out before release (owner): paint and new lights
+  are typed under Other and count like any other cost.
+- **A month with nothing entered says so**, and the totals leave it out. Its
+  whole rent would otherwise read as profit.
+- **Each Insights view says what it counts**, in one line under the buttons
+  (`VIEW_LINE`). December's rent read ₹75,400 on Rent and ₹66,900 on All money,
+  both right, and the owner could not tell why. Lines reconciling the two and
+  folding All money into After expenses were both turned down: All money is
+  there to match the bank.
+- **"Other" must say what it was**, and the answer is a button next time. The
+  server keeps one spelling per name. A one-off can come off again: tap it in
+  the form, "Remove the … button" (`hidden_expense_names`). Its expenses and
+  any reminder stay, and typing it again brings the button back.
+- **A monthly bill only reminds** (`monthly_bills`), from a week before its due
+  day until it is entered, skipped or stopped. Nothing is entered on its own:
+  a guessed electricity bill would look like a real one. Which months are paid
+  is worked out from the expenses (`openMonth`), not stored, so deleting one
+  brings its reminder back.
+
+Left out on purpose: receipt photos, costs by room or site, budgets, tax.
+
+Found on the way: the dashboard took today's date in the server's own zone, so
+on a laptop in India it left out rent due on a month's last day. It uses
+`dateOnly` now, as Insights does. Production runs on UTC and was never wrong.
+
+### Verification
+- Unit tests: earned for six shapes of move-out, exact; which month an expense
+  pays, late, early, twice in a month and over a 31st; the range's totals.
+- E2E (`expenses.test.ts`): the whole flow on a touch iPad, reminders, renames,
+  and another owner getting 404 on all of it. `touch-targets` and
+  `narrow-screens` visit the view and the sheet.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`

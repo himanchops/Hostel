@@ -4,12 +4,15 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/contexts/auth";
 import {
-  dashboardApi, insightsApi, formatCurrency,
-  type InsightsData, type MoneyEntry, type MoneyEntryKind, type MonthDetail,
-  type RevenuePoint, type RoomInsight,
+  dashboardApi, expensesApi, insightsApi, formatCurrency,
+  type DueBill, type Expense, type InsightsData, type MoneyEntry, type MoneyEntryKind, type MonthDetail,
+  type RevenuePoint, type RoomInsight, type SpendLine,
 } from "@/lib/api";
+import { afterExpenses, monthLeft } from "@/lib/expenses";
 import { payMethodLabel } from "@/lib/payMethod";
 import { reportError } from "@/lib/reportError";
+import { BillReminders } from "@/components/BillReminders";
+import { ExpenseSheet } from "@/components/ExpenseSheet";
 import {
   Badge, Banner, Button, Card, ChevronIcon, Collapsible, EmptyState,
   InfoTip, Meter, PageHeader, PageLoader, SegmentedControl, TOUCH_LINK, TOUCH_TARGET,
@@ -21,14 +24,29 @@ const RANGES = [1, 3, 6, 12] as const;
 const RANGE_KEY = "insights:months";
 
 /**
- * Two questions about the same money (backend money.go). Rent measures each
+ * Three questions about the same money (backend money.go). Rent measures each
  * month's rent against how much of it has been paid, whenever the money came
  * (rentmonths.go); All money is every rupee in, minus what went back, by the
  * day it arrived, which is what the bank and the cash drawer show together.
+ * After expenses is what is the owner's to keep, less what the hostel cost
+ * (expenses.go); a deposit still held is owed back, so it is not in it.
  * The owner switches between them, so the page remembers the last one on
  * this device.
  */
-type View = "rent" | "money";
+const VIEWS = ["rent", "money", "expenses"] as const;
+type View = (typeof VIEWS)[number];
+const isView = (v: string | null): v is View => (VIEWS as readonly (string | null)[]).includes(v);
+/**
+ * What each view counts, always on screen under the buttons. December's rent
+ * and the money that came in during December are different figures, and
+ * nothing said so (owner, Dec 2026). One line each; sums reconciling the two
+ * were turned down as harder to follow than the figures.
+ */
+const VIEW_LINE: Record<View, string> = {
+  rent: "Rent for each month, whenever it was paid.",
+  money: "All money from tenants, by the day it came in. Deposits included.",
+  expenses: "What you keep after costs. Deposits you hold aren\u2019t counted.",
+};
 const VIEW_KEY = "insights:view";
 
 /**
@@ -36,7 +54,7 @@ const VIEW_KEY = "insights:view";
  * Rent view's come from `rent_entries` (what paid the month's rent), All
  * money's from `entries` (what arrived in the month).
  */
-const VIEW_KINDS: Record<View, MoneyEntryKind[]> = {
+const VIEW_KINDS: Record<Exclude<View, "expenses">, MoneyEntryKind[]> = {
   rent: ["rent", "deposit_to_rent", "waived"],
   money: ["rent", "deposit", "returned"],
 };
@@ -79,8 +97,9 @@ function dayName(date: string): string {
   return `${d} ${MONTHS[m - 1]}`;
 }
 
-/** Nothing billed and no money moved. */
-function isEmpty(r: RevenuePoint): boolean {
+/** Nothing billed and no money moved; under After expenses, nothing earned or spent. */
+function isEmpty(r: RevenuePoint, view: View): boolean {
+  if (view === "expenses") return r.earned_paise === 0 && r.expense_count === 0;
   return r.expected_paise === 0 && r.rent_paid_paise === 0 && r.deposits_in_paise === 0
     && r.returned_paise === 0 && r.deposit_to_rent_paise === 0 && r.advance_returned_paise === 0;
 }
@@ -103,6 +122,11 @@ export default function InsightsPage() {
   // first and the saved one second raced: whichever answer landed last won,
   // so "1m" could sit pressed above twelve months of figures.
   const [prefsRead, setPrefsRead] = useState(false);
+  const [due, setDue] = useState<DueBill[]>([]);
+  // The expense form: adding, answering a reminder, or correcting one.
+  const [sheet, setSheet] = useState<{ expense?: Expense; bill?: DueBill } | null>(null);
+  // Counts saves, so an open month reads its lines again.
+  const [saves, setSaves] = useState(0);
   // Every load takes a number. An answer that comes back after a newer load
   // started is dropped, which also covers tapping 12m then 1m in quick succession.
   const latest = useRef(0);
@@ -113,7 +137,11 @@ export default function InsightsPage() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(VIEW_KEY);
-      if (saved === "rent" || saved === "money") setViewState(saved);
+      // The dashboard's reminder links to ?view=expenses. That is one visit,
+      // not a change of what this device remembers.
+      const asked = new URLSearchParams(window.location.search).get("view");
+      if (isView(asked)) setViewState(asked);
+      else if (isView(saved)) setViewState(saved);
       const range = Number(localStorage.getItem(RANGE_KEY));
       if ((RANGES as readonly number[]).includes(range)) setMonthsState(range);
     } catch {
@@ -177,15 +205,34 @@ export default function InsightsPage() {
     if (prefsRead) load(months);
   }, [load, months, prefsRead]);
 
+  // The monthly bills waiting, for the one view that shows them.
+  useEffect(() => {
+    if (!token || view !== "expenses") return;
+    let gone = false;
+    expensesApi.form(token)
+      .then((f) => { if (!gone) setDue(f.due); })
+      .catch((e) => { if (!gone) setError(e instanceof Error ? e.message : "Could not load your monthly bills"); });
+    return () => { gone = true; };
+  }, [token, view, saves]);
+
+  const expensesChanged = () => {
+    setSaves((n) => n + 1);
+    load(months);
+  };
+
   // Months before the first tenant ever arrived are dropped: twelve rows with
   // a hostel that opened in August would be nine rows of "—". A quiet month
   // after that stays, because a month with no money is itself the news.
   const allMonths = data?.revenue ?? [];
-  const firstActive = allMonths.findIndex((r) => !isEmpty(r));
+  const firstActive = allMonths.findIndex((r) => !isEmpty(r, view));
   const revenue = firstActive === -1 ? [] : allMonths.slice(firstActive);
   const sum = (f: (r: RevenuePoint) => number) => revenue.reduce((s, r) => s + f(r), 0);
   const totalCollected = sum((r) => r.collected_paise);
   const depositsNet = sum((r) => r.deposits_in_paise - r.deposit_returned_paise);
+
+  const after = afterExpenses(revenue);
+  const spending = data?.spending ?? [];
+  const topCost = spending[0];
 
   const rooms = [...(data?.rooms ?? [])].sort((a, b) => b.percentage - a.percentage);
   const hasRooms = rooms.length > 0;
@@ -243,7 +290,7 @@ export default function InsightsPage() {
 
       {data && (
         <>
-          <div className="mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <SegmentedControl
               ariaLabel="What to count"
               value={view}
@@ -251,9 +298,16 @@ export default function InsightsPage() {
               options={[
                 { value: "rent" as View, label: "Rent" },
                 { value: "money" as View, label: "All money" },
+                { value: "expenses" as View, label: "After expenses" },
               ]}
             />
+            {view === "expenses" && <Button size="sm" onClick={() => setSheet({})}>Add expense</Button>}
           </div>
+          <p className="mb-4 mt-2 px-1 text-sm text-stone-600">{VIEW_LINE[view]}</p>
+
+          {view === "expenses" && token && (
+            <BillReminders bills={due} token={token} onEnter={(bill) => setSheet({ bill })} onChanged={expensesChanged} />
+          )}
 
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             {view === "rent" ? (
@@ -289,6 +343,29 @@ export default function InsightsPage() {
                   ].filter(Boolean).join(" · ") || undefined}
                 />
               </>
+            ) : view === "expenses" ? (
+              <>
+                <Tile
+                  label="Left after expenses"
+                  value={after.months > 0 ? signed(after.left) : "—"}
+                  valueClassName={after.left < 0 ? "text-overdue-700" : undefined}
+                  note={
+                    after.months === 0 ? "add what you spend to see this"
+                    : after.missing > 0 ? `${after.months} ${after.months === 1 ? "month" : "months"} with expenses entered`
+                    : undefined
+                  }
+                />
+                <Tile
+                  label="Earned"
+                  value={after.months > 0 ? signed(after.earned) : "—"}
+                  note={after.missing > 0 && after.months > 0 ? `in the same ${after.months === 1 ? "month" : `${after.months} months`}` : undefined}
+                />
+                <Tile
+                  label="Spent"
+                  value={formatCurrency(after.spent)}
+                  note={topCost ? `most on ${topCost.name}, ${formatCurrency(topCost.amount_paise)}` : undefined}
+                />
+              </>
             ) : (
               <>
                 <Tile
@@ -316,19 +393,24 @@ export default function InsightsPage() {
           <Card padding="none" className="mb-4 min-w-0">
             {revenue.length === 0 ? (
               <EmptyState
-                title="Nothing billed yet"
-                message="Once a tenant is placed in a bed, each month's rent and money shows up here."
+                title={view === "expenses" ? "Nothing here yet" : "Nothing billed yet"}
+                message={view === "expenses"
+                  ? "Add what the hostel costs, and each month shows what is left after it."
+                  : "Once a tenant is placed in a bed, each month's rent and money shows up here."}
               />
             ) : (
-              token && <MonthTable rows={[...revenue].reverse()} view={view} token={token} ahead={ahead} />
+              token && (
+                <MonthTable
+                  rows={[...revenue].reverse()} view={view} token={token} ahead={ahead}
+                  saves={saves} onExpense={(expense) => setSheet({ expense })}
+                />
+              )
             )}
           </Card>
-          {view === "rent" && revenue.length > 0 && (
-            <p className="-mt-2 mb-4 px-1 text-xs text-stone-400">
-              A month&rsquo;s rent counts as paid once it is paid, whenever the money came. For money by the day it arrived, see All money.
-            </p>
-          )}
 
+          {view === "expenses" ? (
+            spending.length > 0 && <WhereItWent lines={spending} />
+          ) : (
           <Collapsible
             title="By room"
             defaultOpen={false}
@@ -376,9 +458,44 @@ export default function InsightsPage() {
               </div>
             )}
           </Collapsible>
+          )}
         </>
       )}
+
+      {sheet && token && (
+        <ExpenseSheet
+          token={token} expense={sheet.expense} bill={sheet.bill}
+          onClose={() => setSheet(null)} onSaved={expensesChanged}
+        />
+      )}
     </div>
+  );
+}
+
+/** The range's expenses by what they were for, biggest first. */
+function WhereItWent({ lines }: { lines: SpendLine[] }) {
+  const total = lines.reduce((s, l) => s + l.amount_paise, 0);
+  return (
+    <Collapsible title="Where it went" summary={`${formatCurrency(total)} spent`}>
+      <ul className="divide-y divide-stone-100">
+        {lines.map((l) => {
+          const share = (l.amount_paise / total) * 100;
+          return (
+            <li key={l.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_10rem_7rem]">
+              <span className="min-w-0 truncate font-medium text-stone-800">
+                {l.name}
+                {l.count > 1 && <span className="ml-1.5 text-xs font-normal text-stone-400">×{l.count}</span>}
+              </span>
+              <span className="text-right font-medium tabular-nums text-stone-800 sm:order-last">{formatCurrency(l.amount_paise)}</span>
+              <span className="col-span-2 flex items-center gap-2 sm:col-span-1">
+                <Meter percent={share} tone="indigo" />
+                <span className="w-9 shrink-0 text-right text-xs tabular-nums text-stone-400">{share < 1 ? "<1" : share.toFixed(0)}%</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </Collapsible>
   );
 }
 
@@ -405,11 +522,35 @@ function Tile({ label, value, note, detail, href, valueClassName }: {
  * hides its numbers behind a hover the iPad does not have.
  */
 /** `rows` are newest first, so rows[0] is the month under way; `ahead` is rent already paid for months after it. */
-function MonthTable({ rows, view, token, ahead }: {
+function MonthTable({ rows, view, token, ahead, saves, onExpense }: {
   rows: RevenuePoint[]; view: View; token: string; ahead: { paise: number; until: string } | null;
+  /** Goes up when an expense is saved: the lines already read are out of date. */
+  saves: number;
+  onExpense: (expense: Expense) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, MonthDetail | "loading" | { error: string }>>({});
+
+  // A save puts every month's lines out of date. The open month reads its own
+  // again, keeping the old ones up until then; the rest ask when next opened.
+  const seen = useRef(saves);
+  useEffect(() => {
+    if (seen.current === saves) return;
+    seen.current = saves;
+    const refresh = async () => {
+      setDetails((d) => (open && d[open] ? { [open]: d[open] } : {}));
+      if (!open) return;
+      let next: MonthDetail | { error: string };
+      try {
+        next = await insightsApi.month(token, open);
+      } catch (e) {
+        reportError(e, { where: "insights month detail" });
+        next = { error: e instanceof Error ? e.message : "Could not load this month" };
+      }
+      setDetails((d) => ({ ...d, [open]: next }));
+    };
+    refresh();
+  }, [saves, open, token]);
 
   const toggle = async (month: string) => {
     if (open === month) {
@@ -446,9 +587,15 @@ function MonthTable({ rows, view, token, ahead }: {
                 <th className={th}>Expected</th>
                 <th className={`${th} w-[45%]`}>Paid</th>
               </>
+            ) : view === "expenses" ? (
+              <>
+                <th className={`${th} ${part}`}>Earned</th>
+                <th className={`${th} ${part}`}>Spent</th>
+                <th className={th}>Left</th>
+              </>
             ) : (
               <>
-                <th className={`${th} ${part}`}>Rent</th>
+                <th className={`${th} ${part}`}>Rent in</th>
                 <th className={`${th} ${part}`}>Deposits in</th>
                 <th className={`${th} ${part}`}>Returned</th>
                 <th className={th}>Net in</th>
@@ -517,6 +664,8 @@ function MonthTable({ rows, view, token, ahead }: {
                         )}
                       </td>
                     </>
+                  ) : view === "expenses" ? (
+                    <ExpenseCells row={r} td={td} part={part} />
                   ) : (
                     <>
                       <td className={`${td} ${part} text-stone-600`}>{r.rent_paid_paise ? formatCurrency(r.rent_paid_paise) : "—"}</td>
@@ -538,7 +687,7 @@ function MonthTable({ rows, view, token, ahead }: {
                 {isOpen && (
                   <tr className="border-b border-stone-100 bg-stone-50/60">
                     <td colSpan={cols} className="px-4 py-3">
-                      <MonthLines detail={details[r.month]} view={view} row={r} onClose={() => {
+                      <MonthLines detail={details[r.month]} view={view} row={r} onExpense={onExpense} onClose={() => {
                         // Closed from the foot of a long list: bring the month
                         // back on screen, or the owner is left mid-table.
                         setOpen(null);
@@ -557,20 +706,49 @@ function MonthTable({ rows, view, token, ahead }: {
   );
 }
 
+/**
+ * What the month earned, cost and left. A month with nothing entered says so:
+ * "₹0 spent" beside its rent would read as a month of pure profit.
+ */
+function ExpenseCells({ row: r, td, part }: { row: RevenuePoint; td: string; part: string }) {
+  const left = monthLeft(r);
+  return (
+    <>
+      <td className={`${td} ${part} text-stone-600`}>{r.earned_paise ? signed(r.earned_paise) : "—"}</td>
+      <td className={`${td} ${part} text-stone-600`}>{r.spent_paise ? signed(-r.spent_paise) : "—"}</td>
+      <td className={td}>
+        {left === null ? (
+          <span className="text-xs text-stone-400">no expenses entered</span>
+        ) : (
+          <span className={`font-medium ${left < 0 ? "text-overdue-700" : "text-stone-800"}`}>{signed(left)}</span>
+        )}
+        <span className="block text-[11px] font-normal text-stone-400 sm:hidden">
+          {signed(r.earned_paise)} earned{left !== null && ` · ${formatCurrency(r.spent_paise)} spent`}
+        </span>
+      </td>
+    </>
+  );
+}
+
 /** Lines shown before "Show all": a month of 45 rent payments is a page of its own. */
 const LINES_SHOWN = 10;
 
 function MonthLines({
-  detail, view, row, onClose,
+  detail, view, row, onClose, onExpense,
 }: {
   detail: MonthDetail | "loading" | { error: string } | undefined;
   view: View;
   row: RevenuePoint;
   onClose: () => void;
+  onExpense: (expense: Expense) => void;
 }) {
   const [all, setAll] = useState(false);
   if (!detail || detail === "loading") return <p className="text-sm text-stone-400">Loading {monthName(row.month)}…</p>;
   if ("error" in detail) return <p className="text-sm text-red-600">{detail.error}</p>;
+
+  if (view === "expenses") {
+    return <ExpenseLines row={row} expenses={detail.expenses} onExpense={onExpense} onClose={onClose} />;
+  }
 
   const kinds = VIEW_KINDS[view];
   const lines = (view === "rent" ? detail.rent_entries : detail.entries).filter((e) => kinds.includes(e.kind));
@@ -626,6 +804,68 @@ function MonthLines({
         <span className="tabular-nums">
           {view === "rent" ? "Paid" : "Net in"}: <span className="font-semibold text-stone-800">{signed(total)}</span>
         </span>
+      </div>
+    </div>
+  );
+}
+
+/** A month under After expenses: where its earnings came from, then every expense, a tap from its form. */
+function ExpenseLines({ row, expenses, onExpense, onClose }: {
+  row: RevenuePoint; expenses: Expense[]; onExpense: (expense: Expense) => void; onClose: () => void;
+}) {
+  const left = monthLeft(row);
+  return (
+    <div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-500">
+        <span className="tabular-nums">
+          Rent received <span className="font-medium text-stone-700">{signed(row.earned_paise - row.kept_paise)}</span>
+        </span>
+        {row.kept_paise !== 0 && (
+          <span className="tabular-nums">
+            {row.kept_paise > 0 ? "Kept at move-out" : "Extra handed back at move-out"}{" "}
+            <span className="font-medium text-stone-700">{signed(row.kept_paise)}</span>
+          </span>
+        )}
+      </div>
+      {expenses.length === 0 ? (
+        <p className="mt-2 text-sm text-stone-400">No expenses entered for {monthName(row.month)}.</p>
+      ) : (
+        <div className="mt-3">
+          <p className="flex justify-between text-xs font-medium text-stone-500">
+            <span>Spent</span>
+            <span className="tabular-nums">{formatCurrency(row.spent_paise)}</span>
+          </p>
+          <ul className="divide-y divide-stone-100">
+            {expenses.map((e) => (
+              <li key={e.id}>
+                <button
+                  type="button"
+                  onClick={() => onExpense(e)}
+                  aria-label={`Open ${formatCurrency(e.amount)} for ${e.name}, ${dayName(e.paid_on)}`}
+                  className={`${TOUCH_TARGET} flex w-full items-center gap-3 py-2 text-left text-sm transition duration-150 ease-out hover:opacity-75`}
+                >
+                  <span className="w-14 shrink-0 tabular-nums text-stone-400">{dayName(e.paid_on)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-stone-800">{e.name}</span>
+                    {e.notes && <span className="block truncate text-xs text-stone-400">{e.notes}</span>}
+                  </span>
+                  <span className="shrink-0 font-medium tabular-nums text-stone-800">{formatCurrency(e.amount)}</span>
+                  <ChevronIcon className="h-3.5 w-3.5 shrink-0 text-stone-300" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="mt-2 flex items-center justify-between border-t border-stone-200 pt-2 text-xs text-stone-500">
+        <button type="button" onClick={onClose} className={`${TOUCH_TARGET} font-medium text-indigo-600`}>
+          Close {monthName(row.month)}
+        </button>
+        {left !== null && (
+          <span className="tabular-nums">
+            Left: <span className="font-semibold text-stone-800">{signed(left)}</span>
+          </span>
+        )}
       </div>
     </div>
   );

@@ -174,3 +174,41 @@ func TestSummary_DepositHeldAndDue(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// What is left after expenses starts from what was earned: the owner's own
+// money, never a deposit still owed back.
+func TestMoneyMonth_Earned(t *testing.T) {
+	cases := []struct {
+		name         string
+		month        moneyMonth
+		flows        []settlementFlow
+		earned, kept int64
+	}{
+		{"rent only: a new deposit is not earned",
+			moneyMonth{RentPaid: 7050000, DepositsIn: 400000}, nil, 7050000, 0},
+		{"left ₹4,500 short: the ₹2,000 deposit goes on rent and is earned",
+			moneyMonth{RentPaid: 7050000}, []settlementFlow{flowShort}, 7250000, 200000},
+		{"₹500 kept for a chair, ₹1,500 handed back",
+			moneyMonth{RentPaid: 7050000}, []settlementFlow{flowCharged}, 7100000, 50000},
+		{"₹5,500 of rent paid ahead goes back with the deposit",
+			moneyMonth{RentPaid: 7050000}, []settlementFlow{flowAhead}, 6500000, 0},
+		{"no notice: the whole deposit is kept",
+			moneyMonth{}, []settlementFlow{{Month: "2026-10", DepositPaise: 300000}}, 300000, 300000},
+		{"₹700 more than the deposit handed back as goodwill",
+			moneyMonth{}, []settlementFlow{{Month: "2026-10", DepositPaise: 300000, RefundPaise: 370000}}, -70000, -70000},
+		{"all three leavers in one month",
+			moneyMonth{RentPaid: 7050000, DepositsIn: 400000}, []settlementFlow{flowShort, flowCharged, flowAhead}, 6750000, 250000},
+	}
+	for _, c := range cases {
+		months := map[string]moneyMonth{"2026-10": c.month}
+		addSettlementFlows(months, c.flows)
+		m := months["2026-10"]
+		if m.earned() != c.earned || m.kept() != c.kept {
+			t.Errorf("%s: earned/kept = %d/%d, want %d/%d", c.name, m.earned(), m.kept(), c.earned, c.kept)
+		}
+		// All money's figure less the change in deposits held, always.
+		if held := m.DepositsIn - m.DepositSettled; m.earned() != m.netIn()-held {
+			t.Errorf("%s: earned %d does not reconcile with net in %d and deposits held %+d", c.name, m.earned(), m.netIn(), held)
+		}
+	}
+}

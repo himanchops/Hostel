@@ -77,6 +77,7 @@ func main() {
 	collectionsHandler := handlers.NewCollectionsHandler(db)
 	settlementHandler := handlers.NewSettlementHandler(db)
 	waiverHandler := handlers.NewWaiverHandler(db)
+	expenseHandler := handlers.NewExpenseHandler(db)
 	uploadHandler := handlers.NewUploadHandler(storageSvc)
 
 	e := echo.New()
@@ -247,6 +248,15 @@ func main() {
 	api.GET("/payments/pending", paymentHandler.ListPending)
 	api.POST("/payments/:id/approve", paymentHandler.Approve)
 	api.POST("/payments/:id/reject", paymentHandler.Reject)
+
+	// Expenses and the monthly bills that remind about them (migration 019)
+	api.GET("/expenses/form", expenseHandler.Form)
+	api.POST("/expenses", expenseHandler.Create)
+	api.POST("/expenses/hide-name", expenseHandler.HideName)
+	api.PUT("/expenses/:id", expenseHandler.Update)
+	api.DELETE("/expenses/:id", expenseHandler.Delete)
+	api.POST("/bills/:id/skip", expenseHandler.SkipBill)
+	api.DELETE("/bills/:id", expenseHandler.StopBill)
 
 	port := getEnv("PORT", "8080")
 	log.Printf("Starting server on :%s", port)

@@ -12,10 +12,13 @@ import {
 } from "@/lib/api";
 import { departureFacts, dueSoon, localToday } from "@/lib/due";
 import { payMethodLabel } from "@/lib/payMethod";
+import { reportError } from "@/lib/reportError";
+import { ExpenseSheet } from "@/components/ExpenseSheet";
 import {
   AlertIcon,
   Badge,
   BedIcon,
+  Button,
   Card,
   CountBadge,
   EmptyState,
@@ -41,6 +44,7 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [dueThisWeek, setDueThisWeek] = useState(0);
+  const [addingExpense, setAddingExpense] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -66,12 +70,13 @@ export default function DashboardPage() {
       <PageHeader
         title={`${isNewOwner(owner?.created_at) ? "Welcome" : "Welcome back"}, ${owner?.name?.split(" ")[0] ?? ""}`}
         subtitle="Here's an overview of your properties"
+        actions={<Button variant="secondary" size="sm" onClick={() => setAddingExpense(true)}>Add expense</Button>}
       />
 
       {/* One place for everything waiting on the owner, rather than a stack of
           competing banners. */}
       {!loading && alerts &&
-        (alerts.pending_tenants > 0 || alerts.pending_payments > 0 || alerts.departures_due > 0 || dueThisWeek > 0) && (
+        (alerts.pending_tenants > 0 || alerts.pending_payments > 0 || alerts.departures_due > 0 || alerts.bills_due > 0 || dueThisWeek > 0) && (
         <Card title="Needs attention" className="mb-6">
           <div className="divide-y divide-stone-100">
             {alerts.pending_tenants > 0 && (
@@ -107,6 +112,14 @@ export default function DashboardPage() {
                 count={alerts.departures_due}
                 tone="danger"
                 label={`departure${alerts.departures_due !== 1 ? "s" : ""} past their date — confirm or reschedule`}
+              />
+            )}
+            {alerts.bills_due > 0 && (
+              <AttentionRow
+                href="/insights?view=expenses"
+                count={alerts.bills_due}
+                tone="info"
+                label={`monthly bill${alerts.bills_due !== 1 ? "s" : ""} not entered yet`}
               />
             )}
           </div>
@@ -332,6 +345,14 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {addingExpense && token && (
+        <ExpenseSheet
+          token={token}
+          onClose={() => setAddingExpense(false)}
+          // The one figure here an expense changes is the count of bills waiting.
+          onSaved={() => dashboardApi.get(token).then(setData).catch((e) => reportError(e, { where: "dashboard after an expense" }))}
+        />
+      )}
     </div>
   );
 }

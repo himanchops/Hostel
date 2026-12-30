@@ -130,7 +130,7 @@ for (const device of [
         for (const f of await spillingLabels(page)) failures.push(`${label}: ${f}`);
       };
 
-      for (const path of ["/dashboard", "/sites", `/sites/${siteId}`, "/tenants", "/tenants/new", "/payments", "/pending", "/account", "/insights"]) {
+      for (const path of ["/dashboard", "/sites", `/sites/${siteId}`, "/tenants", "/tenants/new", "/payments", "/pending", "/account", "/insights", "/insights?view=expenses"]) {
         await page.goto(path);
         await page.waitForLoadState("networkidle");
         await check(path);
@@ -145,6 +145,25 @@ for (const device of [
       await page.getByRole("button", { name: "Record", exact: true }).first().tap();
       await page.getByRole("button", { name: "Another day", exact: true }).tap();
       await check("/payments, recording");
+
+      // A bill due today, last paid a month ago: a reminder, and every part of
+      // the form it opens.
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+      const paid = new Date(lastMonth.getFullYear(), lastMonth.getMonth(), Math.min(now.getDate(), lastMonth.getDate()));
+      await post(request, token, "/api/expenses", {
+        name: "Watchman's wages", amount: 1200000, monthly: true, due_day: now.getDate(),
+        paid_on: `${paid.getFullYear()}-${String(paid.getMonth() + 1).padStart(2, "0")}-${String(paid.getDate()).padStart(2, "0")}`,
+      });
+      await page.goto("/insights?view=expenses");
+      await expect(page.getByText("Monthly bills to enter")).toBeVisible();
+      await page.locator("tbody button").nth(1).tap();
+      await expect(page.getByText("Rent received").last()).toBeVisible();
+      await check("/insights, expenses open");
+      await page.getByRole("button", { name: "Enter Watchman's wages" }).tap();
+      await page.getByRole("button", { name: "Another day", exact: true }).tap();
+      await expect(page.getByLabel("Comes every month")).toBeChecked();
+      await check("/insights, entering a bill");
 
       await page.goto("/pending");
       await page.getByRole("button", { name: /Tenant payments/ }).tap();

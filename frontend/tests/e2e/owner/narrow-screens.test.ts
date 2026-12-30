@@ -63,6 +63,16 @@ test.beforeAll(async ({ request }) => {
     });
     expect(res.ok(), await res.text()).toBeTruthy();
   }
+  // Costs as wide as the rent, one under a name as long as the form allows.
+  for (const data of [
+    { name: "Painting", amount: 10_50_000_00, notes: "Every room and both corridors, with new lights and plug points" },
+    { name: "Generator hire and diesel for power cuts", amount: 2_10_000_00 },
+  ]) {
+    const res = await request.post(`${BASE}/api/expenses`, {
+      headers: auth, data: { ...data, paid_on: start.toISOString().slice(0, 10) },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+  }
 });
 
 for (const { name, viewport } of VIEWPORTS) {
@@ -71,7 +81,7 @@ for (const { name, viewport } of VIEWPORTS) {
 
     test("nothing spills out of its box", async ({ page }) => {
       await loginAs(page, token);
-      for (const path of [`/tenants/${tenantId}`, "/dashboard", "/payments", "/insights", "/tenants"]) {
+      for (const path of [`/tenants/${tenantId}`, "/dashboard", "/payments", "/insights", "/insights?view=expenses", "/tenants"]) {
         await page.goto(path);
         await page.waitForLoadState("networkidle");
         expect(await spills(page), `${path} at ${viewport.width}px`).toEqual([]);
