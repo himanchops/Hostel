@@ -121,6 +121,13 @@ func (f settlementFlow) depositReturned() int64 {
 	return 0
 }
 
+// kept is what the owner kept of this leaver's deposit, for rent they owed,
+// damage or no notice. Below zero when they were handed more than they had
+// paid. A month's kept is the sum of these (moneyMonth.kept).
+func (f settlementFlow) kept() int64 {
+	return f.DepositPaise - (f.returned() - f.AdvanceReturned)
+}
+
 func loadSettlementFlows(db *sqlx.DB, ownerID int64, from, to time.Time) ([]settlementFlow, error) {
 	var flows []settlementFlow
 	err := db.Select(&flows, `

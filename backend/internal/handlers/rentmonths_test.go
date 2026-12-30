@@ -95,6 +95,32 @@ func TestRentLedger_LateAndAheadMoneyThisMonth(t *testing.T) {
 	}
 }
 
+// All money lists December's payments whole, each saying what of it was for
+// other months. Together they are the month's own late figure.
+func TestRentLedger_EachPaymentSaysWhichOtherMonthsItPaid(t *testing.T) {
+	l := notebook()
+	got := l.otherMonthsByPayment("2026-12", date(2026, time.December, 1), notebookToday)
+	want := map[int64]otherMonths{
+		201: {LatePaise: 800000, LateFrom: "2026-11", LateTo: "2026-11"}, // Ravi, all of it
+		302: {LatePaise: 300000, LateFrom: "2026-11", LateTo: "2026-11"}, // Amit's second half
+		400: {LatePaise: 800000, LateFrom: "2026-10", LateTo: "2026-11"}, // Sunil, two months
+		701: {LatePaise: 500000, LateFrom: "2026-11", LateTo: "2026-11"}, // Neha, half of ₹10,000
+	}
+	if len(got) != len(want) {
+		t.Errorf("got %d payments %v, want %d", len(got), got, len(want))
+	}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("payment %d = %+v, want %+v", id, got[id], w)
+		}
+	}
+	// Priya's ₹14,000 on 30 November paid December and January.
+	nov := l.otherMonthsByPayment("2026-11", date(2026, time.November, 1), date(2026, time.November, 30))
+	if len(nov) != 1 || nov[502] != (otherMonths{AheadPaise: 1400000, AheadFrom: "2026-12", AheadTo: "2027-01"}) {
+		t.Errorf("November = %+v, want only Priya's, ₹14,000 for Dec–Jan", nov)
+	}
+}
+
 func TestRentLedger_APaymentSplitAcrossMonthsSaysWhatItWasPartOf(t *testing.T) {
 	l := notebook()
 	l.names = map[int64]stayNames{7: {TenantName: "Neha"}}

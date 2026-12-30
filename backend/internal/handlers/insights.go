@@ -37,13 +37,17 @@ type RevenuePoint struct {
 	// WaivedPaise is rent the owner waived off this month (waivers.go), already
 	// taken out of ExpectedPaise.
 	WaivedPaise int64 `json:"waived_paise"`
-	// The After expenses view: what was earned (moneyMonth.earned), the part
-	// of it kept at move-out, and what was spent (expenses.go). Zero expenses
-	// means nothing was entered, which the page says instead of a profit.
+	// What was earned (moneyMonth.earned) and the part of it kept at move-out:
+	// All money's figure, and the one After expenses starts from. Then what was
+	// spent (expenses.go). Zero expenses means nothing was entered, which the
+	// page says instead of a profit.
 	EarnedPaise  int64 `json:"earned_paise"`
 	KeptPaise    int64 `json:"kept_paise"`
 	SpentPaise   int64 `json:"spent_paise"`
 	ExpenseCount int   `json:"expense_count"`
+	// OtherMonths is the rent that arrived this month for other months, so
+	// All money's rent can say why it isn't the Rent view's.
+	OtherMonths otherMonths `json:"other_months"`
 	moneyMonth
 }
 
@@ -480,6 +484,8 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 	revenue := computeRevenueSeries(stays, ledger.paidFor(), money, today, months)
 	letGo := ledger.letGoFor()
 	for i := range revenue {
+		w := windows[i]
+		revenue[i].OtherMonths = ledger.otherMonths(revenue[i].Month, w[0], w[1].AddDate(0, 0, -1))
 		revenue[i].ExpectedPaise -= letGo[revenue[i].Month]
 		revenue[i].DuePaise -= letGo[revenue[i].Month]
 		revenue[i].WaivedPaise = letGo[revenue[i].Month]
@@ -522,7 +528,9 @@ func (h *InsightsHandler) GetInsights(c echo.Context) error {
 // so the client never has to reason about a sign:
 //
 //	rent, deposit       money in
-//	returned            money handed back at move-out
+//	returned            deposit handed back at move-out
+//	deposit_kept        deposit kept at move-out, for whatever reason; no money moved
+//	extra_returned      more than they had paid, handed back at move-out
 //	deposit_to_rent     rent paid off from a held deposit; no money moved
 //	advance_returned    rent paid ahead, handed back; comes off rent collected
 //	waived              rent the owner let go off this month; no money moved
@@ -533,13 +541,16 @@ type MoneyEntry struct {
 	// OfPaise is the whole payment when this line is only part of it: a
 	// ₹10,000 payment that cleared November and paid December is a ₹5,000
 	// line in each month's rent.
-	OfPaise     int64   `json:"of_paise,omitempty"`
-	PaymentType *string `json:"payment_type,omitempty"` // cash | online: payments, and refunds since migration 013
-	StayID      int64   `json:"stay_id"`
-	TenantID    int64   `json:"tenant_id"`
-	TenantName  string  `json:"tenant_name"`
-	RoomName    *string `json:"room_name,omitempty"`
-	BedName     *string `json:"bed_name,omitempty"`
+	OfPaise int64 `json:"of_paise,omitempty"`
+	// OtherMonths is what of a rent payment was for months other than the one
+	// it arrived in. Absent when all of it was for that month.
+	OtherMonths *otherMonths `json:"other_months,omitempty"`
+	PaymentType *string      `json:"payment_type,omitempty"` // cash | online: payments, and refunds since migration 013
+	StayID      int64        `json:"stay_id"`
+	TenantID    int64        `json:"tenant_id"`
+	TenantName  string       `json:"tenant_name"`
+	RoomName    *string      `json:"room_name,omitempty"`
+	BedName     *string      `json:"bed_name,omitempty"`
 }
 
 type MonthDetail struct {
@@ -558,6 +569,7 @@ type MonthDetail struct {
 }
 
 type moneyEntryRow struct {
+	PaymentID   int64     `db:"payment_id"`
 	Date        time.Time `db:"date"`
 	Kind        string    `db:"kind"`
 	AmountPaise int64     `db:"amount"`
@@ -598,7 +610,9 @@ func settlementEntries(r moneyEntryRow) []MoneyEntry {
 	// deposit paid off never left anyone's hands.
 	add("deposit_to_rent", settlementRent(f.DepositPaise, f.DuesPaise), nil)
 	add("advance_returned", f.AdvanceReturned, r.RefundMethod)
-	add("returned", f.returned(), r.RefundMethod)
+	add("returned", f.depositReturned(), r.RefundMethod)
+	add("deposit_kept", f.kept(), nil)
+	add("extra_returned", -f.kept(), r.RefundMethod)
 	return out
 }
 
@@ -627,7 +641,7 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 
 	var payments []moneyEntryRow
 	err = h.db.Select(&payments, `
-		SELECT p.payment_date AS date, p.kind::text AS kind, p.amount,
+		SELECT p.id AS payment_id, p.payment_date AS date, p.kind::text AS kind, p.amount,
 		       p.payment_type::text AS payment_type,
 		       s.id AS stay_id, t.id AS tenant_id, t.name AS tenant_name,
 		       r.name AS room_name, b.name AS bed_name
@@ -672,12 +686,17 @@ func (h *InsightsHandler) GetMonth(c echo.Context) error {
 	rentEntries := ledger.monthEntries(start.Format("2006-01"))
 
 	entries := make([]MoneyEntry, 0, len(payments)+len(settled))
+	forOthers := ledger.otherMonthsByPayment(start.Format("2006-01"), start, end.AddDate(0, 0, -1))
 	for _, p := range payments {
-		entries = append(entries, MoneyEntry{
+		e := MoneyEntry{
 			Date: p.Date.Format("2006-01-02"), Kind: p.Kind, AmountPaise: p.AmountPaise,
 			PaymentType: p.PaymentType, StayID: p.StayID, TenantID: p.TenantID,
 			TenantName: p.TenantName, RoomName: p.RoomName, BedName: p.BedName,
-		})
+		}
+		if o, ok := forOthers[p.PaymentID]; ok {
+			e.OtherMonths = &o
+		}
+		entries = append(entries, e)
 	}
 	for _, s := range settled {
 		entries = append(entries, settlementEntries(s)...)

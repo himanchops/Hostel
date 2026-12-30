@@ -178,9 +178,15 @@ Key conventions to carry forward:
     off what was paid beyond the stay. Anything that asks which month rent
     paid reads that ledger, so the dashboard, Insights and its month lists
     cannot drift. It never includes a deposit.
-  - "Net in" is money: every approved payment of both kinds, less refunds,
-    by the day it arrived, through `loadMoneyByMonth`. Settlements are dated
-    on the stay's `end_date`, never `created_at`.
+  - Money leads with **Earned** (`moneyMonth.earned`): rent by the day it
+    arrived, for whichever month, plus deposits kept at move-out. Insights →
+    All money and After expenses show the same Earned, always; two totals for
+    one month read as a mistake (owner, Dec 2026). Rent that came in for
+    another month says which (`otherMonths`, `lib/otherMonths.ts`).
+  - "Came into bank and cash" (`net_in_paise`) is every approved payment of
+    both kinds, less refunds, through `loadMoneyByMonth`. New deposits and
+    returned ones are listed in grey and never in Earned.
+    Settlements are dated on the stay's `end_date`, never `created_at`.
 - **Expenses are a third question, and nothing about rent reads them**
   (migration 019, `handlers/expenses.go`, `bills.go`). Insights → After
   expenses is `moneyMonth.earned()` less what was spent. Earned leaves out a

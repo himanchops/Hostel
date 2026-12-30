@@ -26,6 +26,30 @@ Most items have no write-up; the line on the board is the whole record.
 
 ## Money
 
+### Insights: the tabs still drift apart over 3, 6 and 12 months
+Owner, Dec 2026: "when I open up the different tabs, on different timelines,
+the numbers still drift quite a bit". All money and After expenses agree month
+by month since then, but the totals on top still differ. On the demo:
+
+| Range | Rent paid | Earned (All money) | Earned (After expenses) |
+|---|---|---|---|
+| 1m | ₹1,04,100 | ₹1,13,500 | ₹1,13,500 |
+| 3m | ₹3,14,300 | ₹2,99,700 | ₹2,99,700 |
+| 6m | ₹5,85,300 | ₹6,29,600 | ₹6,29,600 |
+| 12m | ₹9,41,300 | ₹10,00,800 | ₹7,51,800 |
+
+Two causes, both on purpose today:
+- **After expenses leaves out months with no expenses entered**, from Earned
+  as well as from Left (`afterExpenses`, `lib/expenses.ts`), or a blank month
+  would read as all profit. One way out: show the range's whole Earned, and
+  leave only Left to the months that have expenses.
+- **Rent goes by the month it was for, Earned by the day it came**, so rent
+  paid ahead or late lands in different months, and in or out of the range.
+  Rent also counts what a deposit paid off, but no other deposit kept.
+
+Talk it through first: whether the Rent tab should line up as well, or say
+plainly that it answers a different question.
+
 ---
 
 ## Screens

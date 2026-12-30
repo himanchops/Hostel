@@ -98,6 +98,11 @@ def months_ago(n: int, day: int) -> str:
     return date(y, m, min(day, last)).isoformat()
 
 
+def this_month(day: int) -> str:
+    """The `day`-th of this month, or today when that hasn't come yet."""
+    return TODAY.replace(day=min(day, TODAY.day)).isoformat()
+
+
 def days_ago(n: int) -> str:
     return (TODAY - timedelta(days=n)).isoformat()
 
@@ -126,7 +131,7 @@ def require_intent(remote_flag: bool) -> None:
         raise SystemExit(
             f"\n✗ Refusing to seed a non-local backend without --remote.\n"
             f"  Target: {BASE}\n\n"
-            f"  This writes ~195 rows of fiction. If that is what you want:\n"
+            f"  This writes ~260 rows of fiction. If that is what you want:\n"
             f"    HOSTEL_API={BASE} python3 scripts/seed-demo.py --remote\n"
         )
 
@@ -258,8 +263,7 @@ STAYS = [
     ("Manish Tiwari",   "9845110019", "HSR/Room 2/2",     700000, 1400000, 13,    8, "ontime", 1),
     ("Gaurav Rane",     "9845110020", "Kora/Room 103/2",  780000, 1560000, 12,    8, "ontime", 1),
 
-    # HSR Room 1/1U, Room 2/2, and the whole of Room 3 are never let. Room 3 is
-    # the control: three beds, fifteen months, zero rupees. If it does not show
+    # The whole of HSR Room 3 is never let. It is the control: three beds, fifteen months, zero rupees. If it does not show
     # up on the Insights table at 0%, the table is hiding the finding.
 ]
 
@@ -404,18 +408,68 @@ def main():
     # SETTLED: Ravi moved out seven months ago with a deduction. The settlement
     # is recorded against the stay the history loop already ended.
     ravi = by_name["Ravi Kumar"]
-    ended = months_ago(7, 28)
-    preview = api("GET", f"/api/stays/{ravi['id']}/settlement-preview?end_date={ended}")
-    adjustments = [{"label": "Damaged study chair", "amount_paise": -120000}]
-    refund = (preview["deposit_paise"] + preview["advance_paise"]
-              - max(preview["dues_paise"], 0)
-              + sum(a["amount_paise"] for a in adjustments))
-    api("POST", f"/api/stays/{ravi['id']}/settlement", {
-        "adjustments": adjustments,
-        "notes": "Settled in cash at handover. Keys returned.",
-        "refund_paise": refund,
-        "end_date": ended,
-    })
+
+    def settle(s, ended, deductions=(), keep_deposit=False, notes=None):
+        """Settle the way the move-out sheet does. keep_deposit: left without notice."""
+        preview = api("GET", f"/api/stays/{s['id']}/settlement-preview?end_date={ended}")
+        adjustments = [{"label": label, "amount_paise": -amount} for label, amount in deductions]
+        refund = (preview["deposit_paise"] + preview["advance_paise"]
+                  - max(preview["dues_paise"], 0) - sum(a for _, a in deductions))
+        if keep_deposit and refund > 0:
+            adjustments.append({"label": "Deposit kept: no notice", "amount_paise": -refund})
+            refund = 0
+        api("POST", f"/api/stays/{s['id']}/settlement", {
+            "adjustments": adjustments, "notes": notes,
+            "refund_paise": refund, "end_date": ended,
+        })
+
+    settle(ravi, months_ago(7, 28), [("Damaged study chair", 120000)],
+           notes="Settled in cash at handover. Keys returned.")
+    # The earlier leavers, some with notice and some without, so past months
+    # have deposits kept and returned too. Gaurav stays ended but not settled.
+    settle(by_name["Rahul Pillai"], months_ago(11, 28))
+    settle(by_name["Farhan Sheikh"], months_ago(5, 28), keep_deposit=True)
+    settle(by_name["Imran Qureshi"], months_ago(3, 28))
+    settle(by_name["Manish Tiwari"], months_ago(8, 28), keep_deposit=True)
+
+    # THIS MONTH'S MONEY, in every shape that makes the Insights views differ
+    # (owner, Dec 2026): late rent, rent paid ahead, a new deposit, a deposit
+    # that covered unpaid rent, one kept for no notice and one given back.
+    progress("this month: late rent, a new tenant, three move-outs")
+
+    def move_in(name, phone, bed_key, rent, deposit, start_n):
+        s = stay(tenant(name, phone), bed_key, rent, deposit, months_ago(start_n, 1))
+        pay(s, deposit, months_ago(start_n, 1), "cash", "Deposit at move-in", purpose="deposit")
+        return s
+
+    # Paid last month's rent this month, with half of this month's.
+    s = move_in("Omkar Jadhav", "9845110021", "HSR/Room 1/1U", 700000, 300000, 4)
+    for n in (4, 3, 2):
+        pay(s, 700000, months_ago(n, 3), "online")
+    pay(s, 1050000, this_month(3), "online", "Last month and half of this one")
+
+    # New this month: a deposit, and two months' rent together.
+    s = move_in("Tejas Kulkarni", "9845110022", "HSR/Room 2/1U", 720000, 300000, 0)
+    pay(s, 1440000, this_month(2), "online", "This month and next")
+
+    # Left without paying this month's rent. The deposit covers part of it.
+    s = move_in("Suresh Patil", "9845110023", "Kora/Room 103/2", 780000, 300000, 5)
+    for n in range(5, 0, -1):
+        pay(s, 780000, months_ago(n, 4), "cash")
+    settle(s, this_month(14), notes="Left owing the rest of the month.")
+
+    # Rent all paid, left without notice: the deposit is kept.
+    s = move_in("Faizan Ali", "9845110024", "HSR/Room 2/2", 700000, 350000, 3)
+    for n in range(3, -1, -1):
+        pay(s, 700000, months_ago(n, 2), "online")
+    settle(s, this_month(20), keep_deposit=True)
+
+    # Gave notice: the deposit goes back, less a lost key.
+    s = move_in("Harsh Jain", "9845110025", "Kora/Room 202/1U", 800000, 350000, 6)
+    for n in range(6, -1, -1):
+        pay(s, 800000, months_ago(n, 2), "online")
+    api("PUT", f"/api/stays/{s['id']}", {"notice_date": months_ago(1, 1)})
+    settle(s, this_month(24), [("Lost key", 20000)])
 
     # Public registration requires the front of an ID (PR #38). The server
     # checks only that the reference is a key it could have issued, not that
@@ -511,15 +565,18 @@ so this owner sees only what was just created.
            {APP}/my/login
   Public   {APP}/register/{owner_id}
 
-  {len(STAYS) + 3} stays across 2 sites and {total_beds} beds, {HISTORY_MONTHS} months of history.
+  {len(STAYS) + 8} stays across 2 sites and {total_beds} beds, {HISTORY_MONTHS} months of history.
 
   Grid states: paid, partial, overdue, vacating soon, vacant, plus a
-  bed-less stay, a settled move-out, 1 pending registration and 1 payment
+  bed-less stay, settled move-outs, 1 pending registration and 1 payment
   awaiting approval.
 
   Insights: occupancy climbs, dips as tenants leave, and recovers. Room 101
   is never empty; Room 102/1L turns over three times; HSR Room 3 is never
   let at all and should read 0% on the per-room table.
+
+  All money: this month has late rent, rent paid ahead, a new deposit, two
+  deposits kept, and one given back less a lost key.
 
   After expenses: what was spent, painting twice, a month with nothing entered,
   one monthly bill late and one due in the next few days.

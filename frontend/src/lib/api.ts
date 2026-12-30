@@ -951,9 +951,10 @@ export const paymentsBoardApi = {
  *    of the month's own rent has been paid, whenever the money came: each
  *    tenant's rent is ticked off oldest month first (backend rentmonths.go).
  *    The last month equals the dashboard's tile.
- *  - Money: `net_in_paise`, which is every rupee in (rent and deposits, cash
- *    and online) less refunds handed back. It is what the bank and the cash
- *    drawer together should show, and it can be negative.
+ *  - Money: `earned_paise`, rent as it arrived plus deposits kept, which After
+ *    expenses starts from too. Beside it `net_in_paise`, every rupee in (rent
+ *    and deposits, cash and online) less refunds handed back: what the bank
+ *    and the cash drawer together should show. It can be negative.
  * Money is keyed by the month it moved. A settlement is dated the day the
  * tenant left. Rent is keyed by the month it was for.
  */
@@ -977,6 +978,8 @@ export interface RevenuePoint {
   earned_paise: number;
   /** The part of earned_paise kept at move-out. Below zero when a leaver was handed extra. */
   kept_paise: number;
+  /** Of rent_paid_paise, what was for other months. Missing only from a server older than the page. */
+  other_months?: OtherMonths;
   spent_paise: number;
   /** 0 means nothing was entered, not that nothing was spent. */
   expense_count: number;
@@ -1027,10 +1030,12 @@ export interface InsightsData {
 
 /**
  * One line of a month. `amount_paise` is always positive; `kind` says which way
- * it went. `deposit_to_rent` moved no money (the deposit arrived earlier), so
- * it belongs to the rent view only.
+ * it went. `deposit_to_rent` belongs to the rent view only: All money has the
+ * whole of what was kept, for rent or anything else, as `deposit_kept`.
  */
-export type MoneyEntryKind = "rent" | "deposit" | "returned" | "deposit_to_rent" | "advance_returned" | "waived";
+export type MoneyEntryKind =
+  | "rent" | "deposit" | "returned" | "deposit_kept" | "extra_returned"
+  | "deposit_to_rent" | "advance_returned" | "waived";
 
 export interface MoneyEntry {
   date: string;
@@ -1044,6 +1049,8 @@ export interface MoneyEntry {
   bed_name?: string;
   /** The whole payment, when this line is only part of it (it paid two months). */
   of_paise?: number;
+  /** What of a rent payment was for months other than the one it arrived in. */
+  other_months?: OtherMonths;
 }
 
 export interface MonthDetail {
@@ -1051,7 +1058,7 @@ export interface MonthDetail {
   label: string;
   from_date: string;
   to_date: string;
-  /** The month's money by the day it arrived: the All money view. */
+  /** The month's money by the day it moved: the All money view. */
   entries: MoneyEntry[];
   /** What paid this month's rent, whenever it came, and what was waived: the Rent view. */
   rent_entries: MoneyEntry[];

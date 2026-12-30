@@ -158,7 +158,7 @@ for (const device of [
       await page.goto("/insights?view=expenses");
       await expect(page.getByText("Monthly bills to enter")).toBeVisible();
       await page.locator("tbody button").nth(1).tap();
-      await expect(page.getByText("Rent received").last()).toBeVisible();
+      await expect(page.getByText("Rent in").last()).toBeVisible();
       await check("/insights, expenses open");
       await page.getByRole("button", { name: "Enter Watchman's wages" }).tap();
       await page.getByRole("button", { name: "Another day", exact: true }).tap();

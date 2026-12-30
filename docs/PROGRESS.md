@@ -4480,6 +4480,33 @@ on a laptop in India it left out rent due on a month's last day. It uses
 
 ---
 
+## All money and After expenses agree
+_Dec 2026. December read ₹83,500 on Rent, ₹1,08,500 on All money and ₹1,14,500
+on After expenses. All three were right, and the owner could not tell why._
+
+- **All money leads with Earned**, the same figure After expenses starts from:
+  rent that came in, for whichever month, plus deposits kept at move-out. This
+  replaces "net in" as the headline, reversing the earlier decision to leave
+  All money as it was. No line has to explain the two tabs, because they match.
+- **The table is Month and Earned.** A line under the figure says what is in it
+  besides the month's own rent, and a plain month has no line.
+- **Deposits are explained in one box**, "Deposits you hold now": new, given
+  back and kept over the range (`depositsNote`). New less the other two is the
+  change in what is held.
+- **Net in stays as a tile**, "Came into bank and cash", with its sum under it.
+- **Rent for another month says so**: "incl. ₹7,000 rent for Nov" on the row, and
+  "₹7,000 for Nov" on the payment (`otherMonthsByPayment`).
+- **An opened month lists each deposit kept**, by tenant (`deposit_kept`). New
+  and returned deposits are listed in grey, "not counted".
+- `returned` lines are the deposit part of a refund only; rent handed back is
+  its own line, and so is anything beyond the deposit (`extra_returned`).
+- **The demo has a month like this one**: late rent, rent paid ahead, a new
+  deposit, and three move-outs (`seed-demo.py`).
+
+The Rent view and the dashboard are unchanged.
+
+---
+
 ## Architecture Notes
 
 - **Amounts**: stored in paise (1 INR = 100 paise), displayed via `formatCurrency()`
